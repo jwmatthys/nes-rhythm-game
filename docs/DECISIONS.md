@@ -320,7 +320,7 @@ new record when a decision changes and identify the record it supersedes.
 
 ## D24 — Single-channel shared-clock playback
 
-- **Status:** Implemented in D1; supersedes the audio deferral in D11.
+- **Status:** Implemented in D1; superseded by D25 for playback, retained as a regression fixture.
 - **Context:** The existing muted test used an independent frame counter,
   and the first C event decoder exceeded the measured frame budget.
 - **Decision:** Replace the test with a bounded 8-byte-event Pulse 1 ROM
@@ -338,3 +338,48 @@ new record when a decision changes and identify the record it supersedes.
   original hardware remain unverified.
 - **Related files:** [audio player](../src/audio_player.c),
   [dispatcher](../asm/audio_player.s), [audio architecture](AUDIO-ARCHITECTURE.md).
+
+## D25 — Four-channel compiled music
+
+- **Status:** Implemented in D2; supersedes D24's single-channel restriction.
+- **Context:** The game needs four voices on the existing transport without
+  exceeding the sampled gameplay and vblank budgets.
+- **Decision:** Compile tick-authored pulse 1, pulse 2, triangle and noise
+  voices into ordered eight-byte absolute-frame events. Validate the immutable
+  stream at initialization and dispatch at most one action per channel per
+  frame. Retain the D1 melody as a separate regression build; DMC and effects
+  remain disabled.
+- **Rationale:** Shared offline timing avoids drift and startup validation
+  removes repeated hot-path work while preserving rejection of malformed ROM.
+- **Consequences:** Four simultaneous starts measured at most 856 audio cycles
+  in the selected JSNES fixtures. The synthetic large-bar conservative
+  combination remains above the provisional 28,000-cycle target. Listening,
+  NEStopia, original hardware and stack high-water remain unverified.
+- **Related files:** [compiler](../tools/compile_music.py),
+  [player](../src/audio_player.c), [dispatcher](../asm/audio_player.s),
+  [audio architecture](AUDIO-ARCHITECTURE.md).
+
+## D26 — Quarter-beat border and synchronization fixture
+
+- **Status:** Implemented; exact visible projectile/flash onset remains unresolved.
+- **Context:** A visual beat reference is needed to investigate perceived
+  timing without changing physics, the shared clock, or audio scheduling.
+- **Decision:** Render a one-pixel, three-frame border using static CHR tiles
+  and background palette 3. Share its dim star color where attribute regions
+  overlap. Build the eight-slow-projectile chart and four-channel beat
+  arrangement separately from the default fixture.
+- **Rationale:** A palette write avoids per-beat nametable redraws and
+  preserves all eight projectile sprites and existing colors.
+- **Consequences:** Edge overscan may hide the border. The current OAM DMA
+  order displays a center-crossing sprite one frame after the beat and flash
+  start; this has not been compensated. See the
+  [measured synchronization trace](MUSICAL-TIMING-ARCHITECTURE.md).
+
+## D27 — Gray beat flash
+
+- **Status:** Confirmed design; implemented.
+- **Context:** The original white metronome flash was too visually aggressive.
+- **Decision:** Flash the border gray instead. Its geometry and three-frame
+  quarter-note timing remain unchanged.
+- **Rationale:** The gray flash is less visually aggressive.
+- **Related files:** [design](DESIGN-DOCUMENT.md), [main](../src/main.c).

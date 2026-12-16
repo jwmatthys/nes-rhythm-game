@@ -27,8 +27,19 @@
 #define BAR_BLANK_TILE 0x20
 #define BAR_FULL_TILE 55
 #define BAR_LEFT_BASE 62
+#define BORDER_TOP_TILE 102
+#define BORDER_BOTTOM_TILE 103
+#define BORDER_LEFT_TILE 104
+#define BORDER_RIGHT_TILE 105
+#define BORDER_TOP_LEFT_TILE 106
+#define BORDER_TOP_RIGHT_TILE 107
+#define BORDER_BOTTOM_LEFT_TILE 108
+#define BORDER_BOTTOM_RIGHT_TILE 109
+#define BEAT_FLASH_FRAMES 3
 
 void __fastcall__ ppu_queue(unsigned int address, unsigned char value);
+void __fastcall__ ppu_queue_bar_pair(unsigned char column, unsigned char tile,
+                                    unsigned char right_tile);
 extern const unsigned char star_count;
 extern const unsigned int star_addresses[];
 extern const unsigned char star_tiles[];
@@ -138,6 +149,10 @@ static void set_initial_palette(void)
     PPU_ADDRESS = 0x09;
     PPU_DATA = 0x00;
     PPU_ADDRESS = 0x3f;
+    PPU_ADDRESS = 0x0d;
+    PPU_DATA = 0x00;
+    PPU_DATA = 0x0f;
+    PPU_ADDRESS = 0x3f;
     PPU_ADDRESS = 0x11;
     PPU_DATA = 0x16;
     PPU_ADDRESS = 0x3f;
@@ -152,6 +167,14 @@ static void set_hull_palette(unsigned char white)
     PPU_ADDRESS = 0x01;
     PPU_DATA = white ? 0x30 : 0x16;
     PPU_DATA = white ? 0x30 : 0x21;
+    finish_palette_update();
+}
+
+static void set_border_palette(unsigned char visible)
+{
+    PPU_ADDRESS = 0x3f;
+    PPU_ADDRESS = 0x0e;
+    PPU_DATA = visible ? 0x00 : 0x0f;
     finish_palette_update();
 }
 
@@ -179,9 +202,16 @@ static void queue_health_bar(unsigned char previous, unsigned char current)
             tile = BAR_FULL_TILE + 8 - edge_offset;
         }
         right_tile = tile > BAR_FULL_TILE ? tile + (BAR_LEFT_BASE - BAR_FULL_TILE) : tile;
-        ppu_queue(0x2040 + column, tile);
-        ppu_queue(0x2040 + 31 - column, right_tile);
+        ppu_queue_bar_pair(column, tile, right_tile);
     }
+}
+
+static void startup_wait(void)
+{
+    waitvsync();
+    PPU_CONTROL = 0x80;
+    OAM_ADDRESS = 0;
+    OAM_DMA = 2;
 }
 
 static void initialize_stars(void)
@@ -193,7 +223,7 @@ static void initialize_stars(void)
         if (star_attributes[i] != 0) {
             ppu_queue(0x23c0 + i, star_attributes[i]);
             if (++queued == 24) {
-                waitvsync();
+                startup_wait();
                 queued = 0;
             }
         }
@@ -201,18 +231,47 @@ static void initialize_stars(void)
     for (i = 0; i < star_count; ++i) {
         ppu_queue(star_addresses[i], star_tiles[i]);
         if (++queued == 24) {
-            waitvsync();
+            startup_wait();
             queued = 0;
         }
     }
     if (queued != 0) {
-        waitvsync();
+        startup_wait();
+    }
+}
+
+static void initialize_border(void)
+{
+    unsigned char i;
+    unsigned char queued = 0;
+
+    for (i = 0; i < 32; ++i) {
+        ppu_queue(0x2000 + i, i == 0 ? BORDER_TOP_LEFT_TILE :
+                  i == 31 ? BORDER_TOP_RIGHT_TILE : BORDER_TOP_TILE);
+        ppu_queue(0x23a0 + i, i == 0 ? BORDER_BOTTOM_LEFT_TILE :
+                  i == 31 ? BORDER_BOTTOM_RIGHT_TILE : BORDER_BOTTOM_TILE);
+        queued += 2;
+        if (queued == 24) {
+            startup_wait();
+            queued = 0;
+        }
+    }
+    for (i = 1; i < 29; ++i) {
+        ppu_queue(0x2000 + (unsigned int)i * 32, BORDER_LEFT_TILE);
+        ppu_queue(0x201f + (unsigned int)i * 32, BORDER_RIGHT_TILE);
+        queued += 2;
+        if (queued == 24) {
+            startup_wait();
+            queued = 0;
+        }
+    }
+    if (queued != 0) {
+        startup_wait();
     }
 }
 
 int main(void)
 {
-    unsigned char i;
     unsigned char buttons;
     unsigned char directions;
     unsigned char pressed;
@@ -225,6 +284,9 @@ int main(void)
     unsigned char intercepted;
     signed char health_change;
     unsigned char palette_update = 0;
+    unsigned char border_frames = 0;
+    unsigned char border_visible = 0;
+    unsigned char border_next;
     unsigned char displayed_health = HEALTH_MAX;
     unsigned char damage;
     unsigned char current_health;
@@ -237,20 +299,15 @@ int main(void)
     audio_player_init();
 
     /* The runtime's initial clear requests OAM DMA on the next NMI. */
-    waitvsync();
-    PPU_CONTROL = 0x80;
+    startup_wait();
     set_initial_palette();
-    ppu_queue(0x23c0, 0x40);
-    for (i = 1; i < 7; ++i) {
-        ppu_queue(0x23c0 + i, 0x50);
-    }
-    ppu_queue(0x23c7, 0x10);
     queue_crosshair(CROSSHAIR_TILE);
     queue_hull(0);
-    waitvsync();
+    startup_wait();
     queue_health_bar(0, HEALTH_MAX);
-    waitvsync();
+    startup_wait();
     initialize_stars();
+    initialize_border();
     musical_clock_init(event_song_bpm);
     musical_clock_set_origin(event_song_preroll);
     event_scheduler_init();
@@ -266,6 +323,17 @@ int main(void)
         if (palette_update != 0) {
             set_hull_palette(palette_update == PALETTE_WHITE);
             palette_update = 0;
+        }
+        if (!game_over && !musical_clock_fault && musical_beat_boundary) {
+            border_frames = BEAT_FLASH_FRAMES;
+        }
+        border_next = border_frames != 0 && !game_over && !musical_clock_fault;
+        if (border_frames != 0) {
+            --border_frames;
+        }
+        if (border_next != border_visible) {
+            set_border_palette(border_next);
+            border_visible = border_next;
         }
         current_vblank = (unsigned int)clock();
         musical_clock_observe(current_vblank - previous_vblank);

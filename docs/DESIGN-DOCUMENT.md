@@ -483,6 +483,12 @@ crosshair for three NTSC frames, whether or not a projectile is intercepted.
 
 Effects should avoid excessive sprite usage or expensive graphical updates.
 
+### 10.6 Beat metronome
+
+A one-pixel gray border at the outer edges of the 256-by-240 screen flashes
+for three NTSC frames on each quarter-note beat. It is a visual timing
+reference, not a collision object. Overscan may hide the outermost pixels.
+
 ---
 
 ## 11\. NES Hardware Requirements

@@ -14,6 +14,7 @@ const a = Object.fromEntries([
   "musical_frame", "musical_clock_fault", "event_song_count", "event_song_data",
   "event_scheduler_fault", "projectiles", "projectile_events", "health_points",
   "hull_colors", "waitvsync", "nmi", "audio_player_step", "audio_player_fault",
+  "audio_next_event", "audio_remaining", "audio_song_data",
 ].map(name => [name, address(name)]));
 const read32 = (mem, addr) => (mem[addr] + mem[addr + 1] * 256 +
   mem[addr + 2] * 65536 + mem[addr + 3] * 16777216) >>> 0;
@@ -25,7 +26,7 @@ const vblank = ({ line, dot }) =>
 
 function measure({ active = 0, collisions = 0, shoot = false, rotate = false,
   spawn = false, initialHealth = 100, outerCrossings = false, collisionLast = false,
-  frame = 50, perfectShot = false, targets = 1, settledHealth = false }) {
+  frame = 50, perfectShot = false, targets = 1, settledHealth = false, audioSkip = 0 }) {
   const nes = new NES({ emulateSound: false, onFrame() {} });
   nes.loadROM(rom);
   const cpu = nes.cpu, ppu = nes.ppu, mem = cpu.mem;
@@ -91,6 +92,13 @@ function measure({ active = 0, collisions = 0, shoot = false, rotate = false,
     }
   };
   while (read32(mem, a.musical_frame) < frame) nes.frame();
+  if (audioSkip) {
+    assert.equal(frame, 134);
+    const pointer = a.audio_song_data + audioSkip * 8;
+    mem[a.audio_next_event] = pointer & 255;
+    mem[a.audio_next_event + 1] = pointer >> 8;
+    mem[a.audio_remaining] -= audioSkip;
+  }
   for (let slot = 0; slot < 8; slot++) {
     mem[a.projectiles + slot * 6] = 0;
     if (slot < active) {
@@ -189,6 +197,14 @@ test("maximum combined gameplay retains CPU and vblank headroom", () => {
 test("note changes fit the audio and combined heavy-frame budgets", () => {
   const scenarios = [
     { name: "audio-idle", frame: 133 },
+    { name: "audio-one-on", frame: 134, audioSkip: 3 },
+    { name: "audio-two-on", frame: 134, audioSkip: 2 },
+    { name: "audio-three-on", frame: 134, audioSkip: 1 },
+    { name: "audio-one-noise-off", frame: 142 },
+    { name: "audio-two-offs", frame: 239 },
+    { name: "audio-three-offs", frame: 314 },
+    { name: "audio-four-notes", frame: 194 },
+    { name: "audio-noise-retrigger", frame: 232 },
     { name: "audio-on", frame: 134 },
     { name: "audio-retrigger", frame: 164 },
     { name: "audio-repeated-note", frame: 224 },

@@ -30,6 +30,7 @@
       {"tick": 96, "duration": 24, "pitch": 9, "instrument": 3},
       {"tick": 192, "duration": 24, "pitch": 4, "instrument": 3},
       {"tick": 288, "duration": 24, "pitch": 9, "instrument": 3},
+      {"tick": 312, "duration": 24, "pitch": 9, "instrument": 3},
       {"tick": 384, "duration": 24, "pitch": 4, "instrument": 3},
       {"tick": 480, "duration": 24, "pitch": 9, "instrument": 3}
     ]}

@@ -14,7 +14,7 @@
 <body>
   <h1>JSNES preview</h1>
   <p>Reload this page after rebuilding the ROM.</p>
-  <p>A short melody begins after the projectile pre-roll.</p>
+  <p>A short four-channel arrangement begins after the projectile pre-roll.</p>
   <button id="enable-audio" type="button" disabled>Enable Audio</button>
   <button id="restart" type="button" disabled>Restart ROM</button>
   <p id="audio-status" role="status">Loading audio...</p>
@@ -61,6 +61,8 @@
           emulator.nes.opts.sampleRate = context.sampleRate;
           emulator.nes.reset();
         }
+        // The metronome uses the outermost pixels, which JSNES crops by default.
+        emulator.nes.ppu.clipToTvSize = false;
         restartButton.disabled = false;
       } catch (e) {
         error.textContent = `Cannot start ROM: ${e.message || e}`;
@@ -81,6 +83,7 @@
     restartButton.addEventListener("click", () => {
       try {
         emulator.nes.reset();
+        emulator.nes.ppu.clipToTvSize = false;
       } catch (e) {
         error.textContent = `Cannot restart ROM: ${e.message || e}`;
       }

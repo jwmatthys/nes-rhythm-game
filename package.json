@@ -3,7 +3,7 @@
   "private": true,
   "scripts": {
     "preview": "make && node tools/preview-server.js",
-    "test": "make && node --test tests/*.test.mjs"
+    "test": "make && make test-fixture && make sync-fixture && node --test tests/*.test.mjs"
   },
   "devDependencies": {
     "jsnes": "3.1.0"

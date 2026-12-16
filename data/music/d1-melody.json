@@ -1,0 +1,22 @@
+{
+  "bpm": 120,
+  "ticks_per_quarter": 96,
+  "instruments": [
+    {"channel": "pulse1", "duty": 2, "volume": 8},
+    {"channel": "pulse2", "duty": 1, "volume": 5},
+    {"channel": "triangle", "duty": 0, "volume": 0},
+    {"channel": "noise", "duty": 0, "volume": 4}
+  ],
+  "tracks": [
+    {"channel": "pulse1", "events": [
+      {"tick": 0, "duration": 96, "pitch": 60, "instrument": 0},
+      {"tick": 96, "duration": 96, "pitch": 64, "instrument": 0},
+      {"tick": 192, "duration": 96, "pitch": 67, "instrument": 0},
+      {"tick": 288, "duration": 96, "pitch": 67, "instrument": 0},
+      {"tick": 480, "duration": 96, "pitch": 72, "instrument": 0}
+    ]},
+    {"channel": "pulse2", "events": []},
+    {"channel": "triangle", "events": []},
+    {"channel": "noise", "events": []}
+  ]
+}

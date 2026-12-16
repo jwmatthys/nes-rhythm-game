@@ -15,8 +15,13 @@ and ld65 using the installed cc65 NES runtime and linker configuration.
 [timing.s](../asm/timing.s), and [audio_player.s](../asm/audio_player.s).
 [compile_events.py](../tools/compile_events.py)
 compiles [the test sequence](../data/music/test-sequence.json) into
-`build/events.s`. The linker writes a ROM, map, and labels under
-`build/`. [check_rom.py](../tools/check_rom.py) checks the header, NTSC
+`build/events.s`. [compile_music.py](../tools/compile_music.py) compiles
+[four-channel.json](../data/music/four-channel.json) against that chart into
+`build/music.s`. The linker writes a ROM, map, and labels under
+`build/`. `make sync-fixture` separately compiles the dedicated
+[synchronization chart](../data/music/sync-chart.json) and
+[music](../data/music/sync-music.json) under `build/sync/` with the same
+compilers and runtime. [check_rom.py](../tools/check_rom.py) checks the header, NTSC
 timing, Mapper 0, 32 KiB PRG ROM, 8 KiB CHR ROM, and file length.
 
 The current cc65 target emits a NES 2.0 header and declares 8 KiB
@@ -43,24 +48,35 @@ than writing CHR. No CHR RAM or mapper bank switching is used.
 The generator rasterizes four 32-by-32 hull arrangements with approximately
 three-pixel-thick membranes, an 11-by-11 one-pixel crosshair,
 projectile, health-bar edges, laser overlays, and eight reusable one-pixel
-star patterns. It also emits collision color samples and a fixed-seed
-50-star layout. The current 102 tiles occupy 1,632 bytes of CHR ROM. Tile
+star patterns, and eight border patterns. It also emits collision color samples and a fixed-seed
+50-star layout. The current 110 tiles occupy 1,760 bytes of CHR ROM. Tile
 `$20` stays blank because the cc65 runtime clears the
 nametable with it. Eight logical hull orientations select arrangements
 modulo four; artwork updates never replace the logical orientation.
 
 Background palette 0 uses black, red, blue, and white, filling its available
 non-background colors. Palette 1 supplies green for the health bar; palette
-2 supplies dim gray for stars. NES attribute entries select a palette for
+2 supplies dim gray for stars. Palette 3 uses the same dim gray at color
+index 1 and a black/gray border at index 2. NES attribute entries select a palette for
 each 16-by-16-pixel quadrant, so regions containing stars must not overlap
-the dynamic ship or HUD regions. Stars avoid those areas and projectile
-routes; nonzero star attributes and tile addresses are queued once at startup
+the dynamic ship or HUD regions. Border quadrants can share stars without
+recoloring them. Stars avoid the ship, HUD and projectile
+routes; nonzero background attributes and star tile addresses are queued once at startup
 in batches of at most 24 writes per vblank. Stars require no runtime updates.
 
 The cc65 runtime initializes the PPU and clears the nametable. The program
 waits for its initial clear/DMA, sets palettes, queues hull, crosshair, and
-health graphics, then queues stars. Palette writes leave palette RAM via
+health graphics, then queues attributes, stars and border tiles in bounded
+startup batches. Startup waits also restore 8-by-8 sprites and perform OAM
+DMA after buffered writes. Palette writes leave palette RAM via
 `$3f00` and restore scroll to avoid the NTSC palette-corruption hazard.
+
+The static border occupies x=0/255 and y=0/239 and uses no sprites. On a
+quarter boundary, the main loop writes palette 3's border color in vblank;
+it remains gray for three displayed frames and then returns to black.
+The existing clock boundary, not a second transport, controls the flash.
+Game over or a clock fault extinguishes it. Actual displays and emulators
+may crop the edges; the local JSNES preview disables its default overscan.
 
 ## Frame and vblank sequencing
 
@@ -156,10 +172,22 @@ remaining. An initial C target-comparison implementation missed a frame in
 the seven-target fixture; [timing.s](../asm/timing.s) was added only after
 that measurement. These are sampled JSNES results, not an exhaustive
 hardware bound. Phase D1's measured audio and additional stress cases are
-documented in [audio architecture](AUDIO-ARCHITECTURE.md): the ordinary
+documented in [audio architecture](AUDIO-ARCHITECTURE.md): the historical ordinary
 eight-projectile audio/spawn/collision fixture has a 25,941-cycle conservative
 combination; an artificial large-redraw version combines to 28,602 cycles,
-above the provisional 28,000 target.
+above the provisional 28,000 target. D2 validates immutable audio records
+at startup and queues symmetric bar writes with a small assembly helper.
+The D2 settled heavy four-note fixture conservatively combined to 26,276
+cycles; its synthetic large-redraw version combined to 28,343. With the
+metronome, the corresponding sampled combinations are 26,497 and 28,561;
+the latter remains above the provisional 28,000-cycle target. The unchanged
+stress tests pass. The latest sampled PPU/DMA completion is dot 5,153 of
+6,820, leaving about 555 CPU cycles of vblank.
+
+The compiled border-update path measured 67 cycles idle, 246 on activation,
+93 on each held frame and 209 on deactivation. The palette routine itself
+cost 123/121 cycles on/off, included in those totals. These are isolated
+instruction-stepped samples, not additional costs to add twice.
 
 ## Input, projectiles, and health
 
@@ -219,16 +247,14 @@ and do not alter the star, health, or projectile palettes.
 
 ## Audio, preview, and tests
 
-[audio_player.c](../src/audio_player.c) owns Pulse 1 and APU initialization;
-its measured [assembly dispatcher](../asm/audio_player.s) reads a bounded
-ROM stream of eight-byte absolute-frame events after projectile scheduling
-and health updates, before `musical_frame` advances. The finite C4/E4/G4/G4,
-rest, C5 fixture begins at frame 134 and ends at 314. The old independent
-muted test is removed. An unexpected chart BPM/pre-roll, invalid or late
-event, game over, or clock/scheduler fault silences playback; only audio
-faults are recorded in `audio_player_fault`. Pulse 2, triangle, noise and
-DMC remain disabled. See [audio architecture](AUDIO-ARCHITECTURE.md) for
-register ownership, measurements, and future proposals.
+[audio_player.c](../src/audio_player.c) initializes the APU and validates
+the compiled immutable stream; its [assembly dispatcher](../asm/audio_player.s)
+uses eight-byte absolute-frame events after projectile scheduling and health
+updates, before `musical_frame` advances. Pulse 1 and 2, triangle and noise
+play the finite arrangement from frame 134 through frame 314; DMC is disabled.
+Chart mismatches, invalid or late data, game over and clock/scheduler faults
+silence playback. See [audio architecture](AUDIO-ARCHITECTURE.md) for the
+format, register ownership, measurements and verification limitations.
 
 The browser preview serves the ROM and pinned JSNES dependency from localhost
 using [preview-server.js](../tools/preview-server.js) and

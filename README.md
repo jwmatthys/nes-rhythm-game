@@ -13,8 +13,8 @@ The [docs/](docs/) directory contains the
 [development guidelines](docs/DEVELOPMENT-GUIDELINES.md). The
 [musical timing architecture](docs/MUSICAL-TIMING-ARCHITECTURE.md) describes
 the implemented clock, event scheduler and timing judgments. The
-[audio architecture](docs/AUDIO-ARCHITECTURE.md) describes the D1 Pulse 1
-player and proposed later work.
+[audio architecture](docs/AUDIO-ARCHITECTURE.md) describes the D2
+four-channel player and proposed later work.
 
 ## Toolchain
 
@@ -110,15 +110,28 @@ In VS Code, run **Simple Browser: Show** from the Command Palette and open
 `http://127.0.0.1:8000/`. Alternatively, open that address in a browser.
 Click **Enable Audio**, then **Restart ROM** to hear the test melody from
 the beginning. After approximately 2.2 seconds of silent pre-roll it plays
-C4, E4, G4, repeated G4, a rest, and C5, then stops. Game over or a timing
+a short melody with pulse harmony, triangle bass and noise percussion, then
+stops. Game over or a timing
 fault silences it early. The preview binds only to localhost; set `PORT` to
 use another port. Rebuild with `make` and reload the page after changes.
 Stop the preview with Ctrl+C.
 
+To preview the separate eight-projectile synchronization fixture:
+
+```sh
+make sync-fixture
+PREVIEW_ROM=build/sync/nes-rhythm-game.nes node tools/preview-server.js
+```
+
+The preview displays the outermost pixels instead of JSNES's default
+overscan crop; other emulators and televisions may hide the one-pixel beat
+border. Click **Enable Audio** and **Restart ROM** before testing.
+
 For independent verification, open `build/nes-rhythm-game.nes` in
 NEStopia/NEStopia UE in NTSC mode, enable its audio, and listen for the
-same melody, rest and ending while checking gameplay. NEStopia and actual
-speaker output have not yet been verified for this ROM.
+melody and rests, bass, percussion and ending while checking gameplay
+responsiveness and listening for stuck notes. NEStopia and actual speaker
+output have not yet been verified for this ROM.
 
 Use the **Left** and **Right** arrow keys to rotate the hull. Each new press
 rotates 45 degrees; holding a key does not repeat. Opposing directions cancel,
@@ -158,6 +171,29 @@ overlapping arrivals, more than eight conservatively active projectiles,
 and multiple spawns on one frame. It emits `build/events.s`.
 The 16-event, 120-BPM test ends without looping.
 
+### Editing the music
+
+Edit [four-channel.json](data/music/four-channel.json), then run `make`.
+The 96-tick-per-quarter source contains four instruments and monophonic
+tracks for pulse 1, pulse 2, triangle and noise. Notes specify absolute
+`tick`, `duration`, MIDI `pitch` (36–83; noise uses a period index 0–15),
+instrument index, and optional volume. Gaps are rests. The compiler shares
+the projectile chart's exact timing and pre-roll, rejects mismatches and
+overlaps, and writes `build/music.s`. See
+[audio architecture](docs/AUDIO-ARCHITECTURE.md) for the full format.
+`make test-fixture` separately builds the original D1 melody under
+`build/d1/`; `make sync-fixture` builds the separate eight-projectile chart
+and four-channel quarter-note arrangement under `build/sync/`. `npm test`
+builds all three.
+
+The sync chart has a 95-frame pre-roll and eight slow projectiles arriving
+on beats 1–8; its fixed seed, event frames, controlled and unassisted
+gameplay results, and one-frame visible OAM delay are documented in the
+[timing architecture](docs/MUSICAL-TIMING-ARCHITECTURE.md).
+`SYNC_TRACE=1 node --test tests/synchronization.test.mjs` prints every
+sampled gameplay frame, PPU writes, DMA, APU writes and event transitions.
+Browser audio output latency and actual listening remain unverified.
+
 The scheduler's original heavy-frame overrun is fixed and its sampled
 frame budget is regression-tested in JSNES. To print instruction-stepped
 CPU, NMI and vblank measurements after building, run:
@@ -194,10 +230,11 @@ game specification.
 ## Current implementation status
 
 The ROM displays a rotating spacecraft, health bar, and finite scheduled
-projectile sequence against a static star field, with a short Pulse 1 melody.
+projectile sequence against a static star field, with a short four-channel arrangement.
+The screen-edge beat metronome flashes on quarter notes.
 Left and Right rotate, and A intercepts. A fixed-tempo musical clock drives
-spawning, timing judgments and the D1 music fixture; the ROM does not yet
-include pause, menus, multichannel music or a general music compiler. See the
+spawning, timing judgments and the D2 music fixture; the ROM does not yet
+include pause, menus, sound effects or MusicXML import. See the
 [implementation status](docs/IMPLEMENTATION-STATUS.md) for verification,
 provisional values, and known differences from the design, and the
 [architecture](docs/ARCHITECTURE.md) for rendering and hardware details.
