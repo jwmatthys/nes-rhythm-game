@@ -53,3 +53,29 @@ dkms.conf
 
 # debug information files
 *.dwo
+
+# NES build output
+/build/
+*.nes
+*.prg
+*.chr
+*.map
+*.lbl
+*.dbg
+*.nl
+*.sym
+*.lst
+
+# Temporary files and editor metadata
+.DS_Store
+*.swp
+*.swo
+*~
+.#*
+*.tmp
+*.bak
+__pycache__/
+*.py[cod]
+node_modules/
+.vscode/
+.idea/

@@ -1,0 +1,11 @@
+{
+  "name": "nes-rhythm-game",
+  "private": true,
+  "scripts": {
+    "preview": "make && node tools/preview-server.js",
+    "test": "make && node --test tests/*.test.mjs"
+  },
+  "devDependencies": {
+    "jsnes": "3.1.0"
+  }
+}

@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>NES Rhythm Game - JSNES preview</title>
+  <style>
+    body { background: #222; color: #eee; font: 16px sans-serif; text-align: center; }
+    #screen { width: min(768px, 100%); aspect-ratio: 256 / 240; margin: auto; }
+    canvas { image-rendering: pixelated; }
+    #error { color: #ff9999; }
+  </style>
+</head>
+<body>
+  <h1>JSNES preview</h1>
+  <p>Reload this page after rebuilding the ROM.</p>
+  <button id="enable-audio" type="button" disabled>Enable Audio</button>
+  <p id="audio-status" role="status">Loading audio...</p>
+  <div id="screen"></div>
+  <p id="error" role="alert"></p>
+  <script src="/jsnes.js"></script>
+  <script>
+    const error = document.getElementById("error");
+    const audioButton = document.getElementById("enable-audio");
+    const audioStatus = document.getElementById("audio-status");
+    const emulator = new jsnes.Browser({
+      container: document.getElementById("screen"),
+      onError: e => { error.textContent = `Emulation error: ${e.message || e}`; },
+    });
+    // JSNES 3.1 exposes neither its audio context nor its startup promise publicly.
+    const speakers = emulator._speakers;
+    const startAudio = speakers.start.bind(speakers);
+    speakers.start = () => {
+      const ready = startAudio();
+      ready.then(() => {
+        if (!speakers.audioCtx || !speakers.node) {
+          audioStatus.textContent = "Web Audio is unavailable in this browser.";
+          return;
+        }
+        audioButton.disabled = false;
+        audioStatus.textContent = "Click Enable Audio to allow browser sound.";
+      }, e => {
+        audioStatus.textContent = `Cannot initialize audio: ${e.message || e}`;
+      });
+      return ready;
+    };
+    jsnes.Browser.loadROMFromURL("/game.nes", (err, data) => {
+      if (err) {
+        error.textContent = `Cannot load ROM: ${err.message || err}`;
+        return;
+      }
+      try {
+        emulator.loadROM(data);
+        // JSNES creates its AudioContext after loading the ROM; match its
+        // actual sample rate before the first animation frame.
+        const context = speakers.audioCtx;
+        if (context) {
+          emulator.nes.opts.sampleRate = context.sampleRate;
+          emulator.nes.reset();
+        }
+      } catch (e) {
+        error.textContent = `Cannot start ROM: ${e.message || e}`;
+      }
+    });
+    audioButton.addEventListener("click", async () => {
+      try {
+        await speakers.audioCtx.resume();
+        if (speakers.audioCtx.state !== "running" || !speakers.node) {
+          audioStatus.textContent = "Audio is not ready; try again or check browser audio support.";
+          return;
+        }
+        audioStatus.textContent = "Audio enabled. Check your system volume if you hear nothing.";
+      } catch (e) {
+        audioStatus.textContent = `Cannot enable audio: ${e.message || e}`;
+      }
+    });
+  </script>
+</body>
+</html>
