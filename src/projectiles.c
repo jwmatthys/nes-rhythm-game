@@ -1,20 +1,27 @@
 #include "projectiles.h"
+#include <stddef.h>
 
 #define OAM_SHADOW ((unsigned char*)0x0200)
-#define PROJECTILE_TILE 54
-#define CENTER_SPRITE_X 124
-#define CENTER_SPRITE_Y 115
 #define HULL_OUTER_RADIUS 16
 #define HULL_INNER_RADIUS 13
 #define INTERCEPTION_RADIUS 6
 #define OUTER_HULL_DAMAGE 5
 #define INNER_HULL_DAMAGE 5
 
+typedef char ProjectileSpriteLayoutCheck[
+    sizeof(Projectile) == 6 &&
+    offsetof(Projectile, state) == 0 &&
+    offsetof(Projectile, color) == 1 &&
+    offsetof(Projectile, direction) == 2 &&
+    offsetof(Projectile, position) == 4 &&
+    offsetof(Projectile, sprite) == 5 &&
+    PROJECTILE_OUTBOUND == 3 ? 1 : -1];
+
 Projectile projectiles[PROJECTILE_LIMIT];
 extern const unsigned char hull_colors[32];
 
 /* Distance-indexed offsets, rounded from 473/512 and 196/512. */
-static const unsigned char major_offset[135] = {
+const unsigned char major_offset[135] = {
     0, 1, 2, 3, 4, 5, 6, 6, 7, 8, 9, 10, 11, 12, 13, 14,
     15, 16, 17, 18, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29,
     30, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 42, 43,
@@ -25,7 +32,7 @@ static const unsigned char major_offset[135] = {
     103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 115, 116, 117,
     118, 119, 120, 121, 122, 123, 124
 };
-static const unsigned char minor_offset[135] = {
+const unsigned char minor_offset[135] = {
     0, 0, 1, 1, 2, 2, 2, 3, 3, 3, 4, 4, 5, 5, 5, 6,
     6, 7, 7, 7, 8, 8, 8, 9, 9, 10, 10, 10, 11, 11, 11, 12,
     12, 13, 13, 13, 14, 14, 15, 15, 15, 16, 16, 16, 17, 17, 18, 18,
@@ -37,31 +44,7 @@ static const unsigned char minor_offset[135] = {
     49, 49, 50, 50, 51, 51, 51
 };
 
-static void update_sprite(const Projectile* projectile)
-{
-    unsigned char major = major_offset[projectile->position];
-    unsigned char minor = minor_offset[projectile->position];
-    unsigned char direction = projectile->direction;
-    unsigned char vertical;
-    unsigned char x;
-    unsigned char y;
-    unsigned char offset = projectile->sprite << 2;
-
-    if (projectile->state == PROJECTILE_OUTBOUND) {
-        direction ^= 4;
-    }
-    vertical = (direction + 1) & 2;
-    x = vertical ? minor : major;
-    y = vertical ? major : minor;
-
-    OAM_SHADOW[offset] = direction < 4 ?
-        CENTER_SPRITE_Y - y : CENTER_SPRITE_Y + y;
-    OAM_SHADOW[offset + 1] = PROJECTILE_TILE;
-    OAM_SHADOW[offset + 2] = projectile->color;
-    OAM_SHADOW[offset + 3] =
-        (direction >= 2 && direction < 6) ?
-        CENTER_SPRITE_X - x : CENTER_SPRITE_X + x;
-}
+void __fastcall__ update_projectile_sprite(const Projectile* projectile);
 
 static void deactivate_projectile(Projectile* projectile)
 {
@@ -94,7 +77,7 @@ static unsigned char advance_projectile(Projectile* projectile,
     } else {
         projectile->position -= projectile->speed;
     }
-    update_sprite(projectile);
+    update_projectile_sprite(projectile);
     return 0;
 }
 
@@ -113,7 +96,7 @@ unsigned char projectile_spawn(unsigned char direction, unsigned char color,
             projectile->speed = speed;
             projectile->position = ((direction + 1) & 2) ? 125 : 134;
             projectile->sprite = i;
-            update_sprite(projectile);
+            update_projectile_sprite(projectile);
             return 1;
         }
     }

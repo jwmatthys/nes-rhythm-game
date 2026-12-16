@@ -43,7 +43,7 @@ new record when a decision changes and identify the record it supersedes.
 - **Context:** The NES supports at most eight sprites per scanline.
 - **Decision:** Use one 8-by-8 sprite per projectile, with eight active slots.
 - **Rationale:** Projectiles alone cannot exceed that per-scanline limit.
-- **Consequences:** A full pool defers demo events; adding other sprites
+- **Consequences:** An unexpectedly full pool faults the scheduler; adding other sprites
   requires a fresh scanline budget.
 - **Related files:** [projectile header](../include/projectiles.h), [projectiles](../src/projectiles.c).
 
@@ -147,9 +147,9 @@ new record when a decision changes and identify the record it supersedes.
 
 ## D13 — Arrival-driven projectile scheduling
 
-- **Status:** Proposed architecture, not implemented or finalized.
+- **Status:** Implemented and tested in JSNES; physical timing unverified.
 - **Context:** Different paths and speeds require different travel times,
-  and the current demo retries spawns when the pool is full.
+  and a musical spawn cannot be retried late without losing its timing.
 - **Decision:** Recommend compiling each arrival to a target frame, deriving
   its spawn frame from the existing movement order, and rejecting charts
   that exceed the eight-slot or event-work budget.
@@ -177,7 +177,7 @@ new record when a decision changes and identify the record it supersedes.
 
 ## D15 — Fixed song tempo and unique scheduled arrivals
 
-- **Status:** Confirmed design; not yet integrated into gameplay.
+- **Status:** Confirmed design; integrated into gameplay.
 - **Context:** The earlier timing proposal allowed authored tempo changes.
 - **Decision:** Each song has one fixed tempo; no in-song tempo changes.
   At most one projectile is authored per musical arrival time, while up to
@@ -215,7 +215,7 @@ new record when a decision changes and identify the record it supersedes.
 
 ## D18 — Exact shared frame clock
 
-- **Status:** Implemented; event compilation and audio remain proposals.
+- **Status:** Implemented; audio remains proposed.
 - **Context:** The game needs a fixed-tempo musical reference without
   changing current gameplay.
 - **Decision:** Advance one 32-bit transport per active frame and derive
@@ -245,3 +245,39 @@ new record when a decision changes and identify the record it supersedes.
   rotation rewards, and mixed-target musical judgment remain future work.
 - **Related files:** [design](DESIGN-DOCUMENT.md), [main](../src/main.c),
   [projectiles](../src/projectiles.c).
+
+## D20 — Finite compiled projectile stream
+
+- **Status:** Implemented and tested in JSNES; physical timing unverified.
+- **Context:** The shared transport must schedule arrivals without late retries.
+- **Decision:** Compile fixed-tempo JSON ticks into sorted 11-byte ROM records
+  with absolute spawn and arrival frames. Apply a common calculated pre-roll,
+  reject duplicate arrivals, more than eight conservative active projectiles,
+  and more than one spawn on a frame. Stop dispatch on late/full-pool or clock
+  faults; keep the clock running after the final spawn until game over.
+- **Rationale:** Precomputation avoids runtime division and guarantees the
+  authored relative timing without silently shifting individual events.
+- **Consequences:** The one-spawn limit is conservative, not a proof of the
+  full gameplay CPU budget. The formerly failing heavy-frame fixture and
+  other sampled workloads now meet the JSNES budget after D21.
+- **Related files:** [compiler](../tools/compile_events.py),
+  [scheduler](../src/event_scheduler.c), [status](IMPLEMENTATION-STATUS.md).
+
+## D21 — Measured frame-loop hot paths
+
+- **Status:** Implemented; physical hardware remains unverified.
+- **Context:** The original seven-projectile collision, input and health-bar
+  fixture missed a frame, with or without a scheduled spawn. Profiling
+  identified repeated bar tile calculations and sprite-coordinate preparation
+  as the principal costs.
+- **Decision:** Queue only changed health-bar columns and use a small 6502
+  routine for sprite preparation. Preserve the C movement and collision logic,
+  existing coordinate tables, standard runtime and PPU/DMA ordering.
+- **Rationale:** These measured changes recover frame time without changing
+  gameplay, clock semantics, cartridge layout or chart limits.
+- **Consequences:** The assembly depends on the checked projectile layout and
+  cc65 scratch-register/NMI conventions; tests cover all table distances and
+  directions. Reprofile future workload changes. Sampled margins are not an
+  exhaustive guarantee.
+- **Related files:** [sprite routine](../asm/projectile_sprite.s),
+  [architecture](ARCHITECTURE.md), [frame budget test](../tests/frame-budget.test.mjs).

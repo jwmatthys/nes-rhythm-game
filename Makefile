@@ -3,7 +3,7 @@ PYTHON ?= python3
 EMULATOR ?= mesen
 BUILD_DIR ?= build
 ROM ?= $(BUILD_DIR)/nes-rhythm-game.nes
-SOURCES := src/main.c src/projectiles.c src/health.c src/musical_clock.c asm/ppu.s $(BUILD_DIR)/spacecraft.s
+SOURCES := src/main.c src/projectiles.c src/health.c src/musical_clock.c src/event_scheduler.c asm/ppu.s asm/projectile_sprite.s $(BUILD_DIR)/spacecraft.s $(BUILD_DIR)/events.s
 
 .DELETE_ON_ERROR:
 
@@ -17,7 +17,10 @@ $(BUILD_DIR):
 $(BUILD_DIR)/spacecraft.s: tools/generate_spacecraft.py | $(BUILD_DIR)
 	$(PYTHON) "$<" > "$@"
 
-$(ROM): $(SOURCES) include/projectiles.h include/health.h include/musical_clock.h Makefile | $(BUILD_DIR)
+$(BUILD_DIR)/events.s: tools/compile_events.py data/music/test-sequence.json | $(BUILD_DIR)
+	$(PYTHON) tools/compile_events.py data/music/test-sequence.json > "$@"
+
+$(ROM): $(SOURCES) include/projectiles.h include/health.h include/musical_clock.h include/event_scheduler.h Makefile | $(BUILD_DIR)
 	@if ! command -v "$(CL65)" >/dev/null 2>&1; then \
 		printf '%s\n' "error: cc65 (cl65) was not found; install cc65 and ensure cl65 is on PATH."; \
 		exit 127; \

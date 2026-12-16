@@ -12,13 +12,13 @@ The [docs/](docs/) directory contains the
 [decision log](docs/DECISIONS.md), and
 [development guidelines](docs/DEVELOPMENT-GUIDELINES.md). The
 [musical timing architecture](docs/MUSICAL-TIMING-ARCHITECTURE.md) describes
-the implemented clock and the still-proposed event and audio systems.
+the implemented clock and event scheduler; audio remains proposed.
 
 ## Toolchain
 
 - cc65, including `cl65`, `cc65`, `ca65`, and `ld65`
 - GNU Make
-- Python 3 (used by the ROM layout check)
+- Python 3 (used by asset generation and the ROM layout check)
 - Mesen 2 or another NES emulator for execution testing
 - Node.js and npm for the optional local JSNES preview and automated screen test
 
@@ -137,6 +137,29 @@ the cc65 runtime for C data and stack. This is a cartridge-hardware
 consideration for any future physical release; the project does not add
 custom startup or linker code to override cc65's standard target.
 
+### Editing the test sequence
+
+Edit [test-sequence.json](data/music/test-sequence.json), then run `make`.
+Each event has integer `tick` (96 per quarter), `direction` (0–7),
+`color` (0–1), and `speed` (1–4); `bpm` is fixed for the song.
+An optional `preroll` specifies gameplay frames before beat zero.
+The compiler calculates the minimum when omitted, rejects invalid or
+overlapping arrivals, more than eight conservatively active projectiles,
+and multiple spawns on one frame. It emits `build/events.s`.
+The 16-event, 120-BPM test ends without looping.
+
+The scheduler's original heavy-frame overrun is fixed and its sampled
+frame budget is regression-tested in JSNES. To print instruction-stepped
+CPU, NMI and vblank measurements after building, run:
+
+```sh
+FRAME_PROFILE=1 node --test tests/frame-budget.test.mjs
+```
+
+These are emulator measurements, not exhaustive or physical-hardware
+guarantees. See [architecture](docs/ARCHITECTURE.md) and
+[implementation status](docs/IMPLEMENTATION-STATUS.md).
+
 ## Project structure
 
 ```text
@@ -146,10 +169,11 @@ asm/                  Small 6502 assembly routines
 assets/graphics/      Future graphics source assets
 assets/music/         Future music and sound assets
 data/trajectories/    Future projectile trajectory data
+data/music/           Authored musical event sequence
 config/               Future custom linker/tool configuration, if needed
 docs/                 Design, architecture, status, decisions, and guidelines
 tests/                Tests
-tools/                CHR generation and ROM validation utilities
+tools/                CHR/event generation and ROM validation utilities
 build/                Generated ROM and intermediate build files (ignored)
 ```
 
@@ -159,10 +183,10 @@ game specification.
 
 ## Current implementation status
 
-The ROM displays a rotating spacecraft, health bar, and repeating projectile
-demonstration against a static star field, and retains the muted pulse-1 audio
-test. Left and Right rotate, and A intercepts. A fixed-tempo musical clock
-runs independently of gameplay judgments; the ROM does not yet include
+The ROM displays a rotating spacecraft, health bar, and finite scheduled
+projectile sequence against a static star field, and retains the muted pulse-1
+audio test. Left and Right rotate, and A intercepts. A fixed-tempo musical clock
+drives spawning but not gameplay judgments; the ROM does not yet include
 rhythm evaluation, pause, menus, or a music engine. See the
 [implementation status](docs/IMPLEMENTATION-STATUS.md) for verification,
 provisional values, and known differences from the design, and the

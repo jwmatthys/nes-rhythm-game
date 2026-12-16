@@ -133,6 +133,11 @@ test("the background bar is green, symmetric, pixel-accurate, and atomic for eve
     image = frames.at(-1);
     assertBar(image, health, green);
   }
+  for (let health = 1; health <= 100; health++) {
+    machine.nes.cpu.mem[healthAddress] = health;
+    image = machine.advance(4, true).at(-1);
+    assertBar(image, health, green);
+  }
   for (let slot = 8; slot < 64; slot++) {
     assert.ok(machine.nes.ppu.spriteMem[slot * 4] >= 239, "bar consumes no sprites");
   }

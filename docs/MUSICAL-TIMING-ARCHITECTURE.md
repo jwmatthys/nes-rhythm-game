@@ -1,7 +1,8 @@
 # Musical timing architecture
 
-**Status: the Phase A clock is implemented; event scheduling, judgments and
-audio remain proposals.** Audio remains intentionally disabled. This document
+**Status: the Phase A clock and Phase B scheduler are implemented and
+verified in JSNES; original hardware remains unverified. Judgments and audio
+remain proposals.** Audio remains intentionally disabled. This document
 also describes proposed mechanisms and provisional test values, not final gameplay rules.
 [DESIGN-DOCUMENT.md](DESIGN-DOCUMENT.md) remains authoritative for intended
 gameplay; [DECISIONS.md](DECISIONS.md) distinguishes proposed decisions.
@@ -31,15 +32,14 @@ The current [main loop](../src/main.c) does the following:
    **pre-movement** position. A hit offsets the shot cost once.
 4. Move remaining projectiles, check outer and inner collisions, and apply
    collision damage and any net shot loss. Queue graphics and collision flashes.
-5. If still alive, spawn a demo projectile after movement, once per 18
-   frames; a full pool retries that demo event. Queue health-bar changes.
+5. If still alive, dispatch the projectile event due on the shared frame
+   after movement. Queue health-bar changes.
 6. Advance the independent, muted APU test-note counter, including after
    game over, and advance the musical clock after each active iteration.
    Queued background writes and shadow OAM become visible later.
 
-The demo is not a musical schedule. Start is not polled, health recovery is
-not used in gameplay, and the clock does not yet drive the demo. The current
-demo's retry-on-full behavior cannot guarantee a fixed arrival time.
+The finite test chart uses the shared transport. Start is not polled and
+health recovery is not used in gameplay.
 Relevant coverage is in [projectile tests](../tests/projectiles.test.mjs),
 [interception tests](../tests/interception.test.mjs),
 [collision tests](../tests/hull-collision.test.mjs),
@@ -92,7 +92,7 @@ fps = 39375000 / 655171 = 60.098813897... frames/second
 seconds_per_tick = 60 / (96 * BPM)
 ```
 
-The implemented clock and the proposed offline compiler use exact rational
+The implemented clock and offline compiler use exact rational
 arithmetic. Do not round each beat
 or reset the fractional phase. For an event at tick `t`, with musical tick zero assigned
 integer transport frame `P`:
@@ -104,8 +104,8 @@ event_frame(t)  = P + floor(ideal_frames(t) + 1/2)
 
 Rounding is to the nearest frame, with an exact half rounded toward the later frame. Thus
 quantization error against the ideal absolute timeline is at most half a
-nominal frame; it does not accumulate from one beat to the next. Multiple
-events may quantize to the same frame and must all be handled.
+nominal frame; it does not accumulate from one beat to the next. The current
+projectile compiler rejects events that quantize to the same arrival frame.
 
 This is not exactly 60 Hz. The rational assumes nominal NTSC frequency and
 the normal rendering-enabled odd-frame skip; oscillator tolerances,
@@ -132,13 +132,15 @@ rather than retrying or replaying an event late as if it were on time.
 ### Implemented Phase A clock
 
 The API in [musical_clock.h](../include/musical_clock.h) configures one
-integer BPM from 1 to 255 and defaults the current demo to 120 BPM. Zero
+integer BPM from 1 to 255 and uses the chart's 120 BPM. Zero
 tempo is rejected and sets `MUSICAL_CLOCK_INVALID_TEMPO`. Reset clears
 faults and returns to frame zero, quarter beat zero, with the boundary flag
-set. The first active iteration processes frame zero; after each active
+set only when the origin is zero. Setting the origin also resets the clock;
+the test chart places beat zero at gameplay frame 134. The first active
+iteration processes frame zero; after each active
 iteration the clock advances once, including a fatal iteration. Once game
-over is detected, later iterations do not advance it. The game loop does
-not yet use the clock for spawning, input, health or the muted test notes.
+over is detected, later iterations do not advance it. The game loop uses the
+clock for spawning, but not input judgments, health or the muted test notes.
 
 Let `S = 655171 * BPM` and `D = 2362500000`. At reset the quarter-phase
 remainder is `floor((S - 1) / 2)`. Each frame adds `S`; crossing `D`
@@ -238,9 +240,10 @@ previous and next anchors for early and late judgments. If timestamps tie,
 select the earlier ideal tick, then the lower stable ID. For anchors sharing
 a frame, retain that first anchor as the judgment representative instead of
 overwriting it with the last one; preserve all source markers separately if
-other consumers need them. A compiler must
-bound same-frame event density and reject charts exceeding a measured CPU
-budget; no numeric budget is claimed before measurement.
+other consumers need them. The projectile compiler rejects more than one
+spawn per frame. Representative maximum-workload tests now meet the frame
+budget; this bound alone does not prove all combinations, and changes must
+be remeasured.
 
 ## Projectile arrivals and spawn lead
 
@@ -317,6 +320,15 @@ contract. It also must not jump past collisions. Both approaches remain
 testable alternatives; this recommendation does not promise that later
 implementation can skip integration or cycle measurements.
 
+The current compiler and ROM implement the projectile record shown above.
+The source ID is the JSON event index; bits 6–7 are zero. The test chart's
+pre-roll is 134 frames. It rejects duplicate ticks, quantized arrivals and
+same-frame spawns, invalid fields, insufficient explicit pre-roll, timestamp
+overflow, and conservative occupancy above eight. A late or full-pool event
+latches a scheduler fault; a clock fault also prevents dispatch. Faults are
+not yet displayed. After the final spawn, remaining gameplay and the clock
+continue until game over; there is no automatic loop.
+
 ## Input timestamps and frame ordering
 
 After the existing NMI, DMA, and palette work, poll the controller once.
@@ -346,8 +358,10 @@ queue graphics and health-bar changes
 finish sequence if appropriate; otherwise song_frame = F + 1
 ```
 
-Event records are read before actions, but a due spawn is instantiated
-**after** movement and cannot be intercepted or moved on its spawn frame.
+In the current implementation input, movement, collision and hull/laser
+queueing precede scheduler dispatch; the health-bar queue follows it. A due
+spawn is instantiated **after** movement and cannot be intercepted or moved
+on its spawn frame. The pseudocode also includes future, unimplemented work.
 Beat anchors due at F are available to same-frame input. Audio dispatch must
 be kept at a consistent point and must not delay the controller poll by an
 event-count-dependent amount. At a fatal collision, suppress later spawns
@@ -445,8 +459,9 @@ gameplay approval:
 - **Sequence completion:** after the last authored event, continue the
   transport through a compiler-validated tail that includes outstanding
   projectile resolution and audio note-offs. Once the tail has ended and
-  no projectiles or sustained audio remain, stop and freeze; no implicit
-  retry, restart, loop, or new gameplay state is invented. A future design
+  no projectiles or sustained audio remain, the current implementation keeps
+  advancing the transport; no implicit retry, restart, loop, or new gameplay
+  state is invented. A future design
   must decide the player-facing transition, looping, and any reward for
   surviving a song. Invalid missing note-offs or insufficient tail are
   compiler errors.
@@ -456,8 +471,8 @@ be approved and verified when implemented; none changes the current ROM.
 
 ## Resource and hardware budget
 
-The Phase A linker map reports 6,310 bytes of 32 KiB PRG ROM in use,
-1,632 bytes of 8 KiB CHR ROM, 111 bytes of static cartridge RAM, and
+The current linker map reports 6,848 bytes of 32 KiB PRG ROM in use,
+1,632 bytes of 8 KiB CHR ROM, 124 bytes of static cartridge RAM, and
 26 bytes of zero page; future builds must remeasure.
 The cc65 target declares 8 KiB battery-backed cartridge RAM, with C data/BSS
 and a 512-byte software stack there, plus NES internal zero page, hardware
@@ -475,7 +490,7 @@ An ID may be omitted only if no runtime behavior or diagnostics need it.
 Illustrative ROM: 360 projectile spawns × 11 = 3,960 bytes; 360 beat anchors
 × 6 = 2,160; and 720 future audio commands × 8 = 5,760, for **11,880 bytes**
 before headers, code, instruments, music metadata, and alignment. The
-current map leaves about 26,458 PRG bytes; that is not a promise that a song
+current map leaves about 25,920 PRG bytes; that is not a promise that a song
 fits after a future engine is linked. NROM has no bank switching in this
 project. CHR ROM is unaffected by timing data.
 
@@ -483,9 +498,11 @@ Precompute tick-to-frame projection, event order, spawn
 lead, chart capacity, and APU pitch/instrument tables offline. Runtime work
 is a frame increment, bounded comparisons/stream iteration, input edges, and
 existing projectile updates; no runtime floating point, division, or
-per-frame multiplication is required by the proposed scheduler. Actual
-16/32-bit cc65 costs, simultaneous event density, stack use, and DMC steals
-must be measured. Preserve the current NMI queued-PPU-versus-DMA workaround,
+per-frame multiplication is required by the scheduler. The measured
+worst sampled main-loop/NMI combination is 26,433 cycles of approximately
+29,780; worst sampled vblank work finishes with about 552 CPU cycles left.
+See [architecture](ARCHITECTURE.md) for the measurement scope. Stack high
+water and any future DMC steals remain unmeasured. Preserve the current NMI queued-PPU-versus-DMA workaround,
 post-NMI sprite-size write, palette cleanup, and vblank margins. Audio/event
 processing must not consume the PPU update budget.
 
@@ -505,7 +522,7 @@ Compiled-ROM JSNES tests should:
   rounding, and no skipped/duplicated events. Deliberately test overrun
   detection and bounded event density.
 - Exercise all eight directions and four speeds; assert spawn after movement,
-  center-crossing frame, fractional crossing, simultaneous arrivals, capacity
+  center-crossing frame, fractional crossing, rejected simultaneous arrivals, capacity
   boundaries, pre-roll, early rejection, and no delayed retries.
 - Inject early/perfect/late and exact boundary presses, same-frame rotation
   and A, simultaneous projectiles with different target frames, repeated
@@ -527,7 +544,7 @@ behavior outside its scope; do not silently enable deferred features.
 | Phase | Scope and boundaries | Verification criteria |
 | --- | --- | --- |
 | A | **Implemented:** add the transport and exact tick/frame conversions; keep the existing demo and muted audio unchanged. No rewards or music playback. | Compiled-ROM clock, rational-oracle, long-run and tempo tests; gameplay regressions. |
-| B | Add typed events and validated, arrival-driven projectile scheduling behind an explicit test/demo mode; keep collision, input, and normal existing demo behavior unchanged. No judgments. | All directions/speeds, spawn frame, crossing, simultaneous events, pre-roll, capacity, and cycle-budget tests. |
+| B | **Implemented:** replace the demo with validated, arrival-driven projectile scheduling. No judgments. | All directions/speeds, spawn frame, crossing, pre-roll, capacity, and sampled worst-case CPU/PPU budgets are tested in JSNES. |
 | C | Timestamp input and expose judgment results in an explicit test mode; preserve existing shot and collision behavior. | Difficulty-window boundaries, repeat, simultaneous input and multi-target tests; existing movement/collision regressions. |
 | D | Implement perfect-shot and rotation awards after resolving simultaneous health ordering. No audio engine. | Per-shot +6/+1, shot cost, rotation +1, multiple targets, saturation, and same-frame damage/game-over tests. |
 | E | After separate authorization, integrate an APU engine against the same transport; choose audio ownership and pause behavior without unrelated gameplay changes. | Register-level frame traces, tempo/pause synchronization, silence/enable behavior, worst-case CPU/PPU timing, and emulator/hardware listening tests. |

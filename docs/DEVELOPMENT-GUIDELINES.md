@@ -82,6 +82,12 @@ Homebrew-managed HEAD installation.
 - Distinguish automated JSNES checks from visual emulator verification.
   Do not claim physical hardware verification unless it actually occurred.
 
+After changing frame-loop, NMI or PPU work, build and run
+`FRAME_PROFILE=1 node --test tests/frame-budget.test.mjs` to inspect sampled
+instruction-stepped CPU and vblank margins. Rerun the full suite as well;
+the sampled budget is not a proof of every possible gameplay combination.
+See [architecture](ARCHITECTURE.md) for the current measurements.
+
 ## Documentation maintenance
 
 Before coding, consult the design for gameplay, controls, graphics, music, or

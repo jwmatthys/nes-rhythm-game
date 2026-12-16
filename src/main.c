@@ -1,5 +1,6 @@
 #include <nes.h>
 #include <time.h>
+#include "event_scheduler.h"
 #include "health.h"
 #include "musical_clock.h"
 #include "projectiles.h"
@@ -174,47 +175,32 @@ static void set_hull_palette(unsigned char white)
     finish_palette_update();
 }
 
-static unsigned char bar_left_tile(unsigned char column, unsigned char edge)
-{
-    unsigned char x = column << 3;
-
-    if (edge >= x + 8) {
-        return BAR_BLANK_TILE;
-    }
-    if (edge <= x) {
-        return BAR_FULL_TILE;
-    }
-    return BAR_FULL_TILE + x + 8 - edge;
-}
-
-static unsigned char bar_right_tile(unsigned char left_tile)
-{
-    if (left_tile > BAR_FULL_TILE) {
-        return left_tile + (BAR_LEFT_BASE - BAR_FULL_TILE);
-    }
-    return left_tile;
-}
-
 static void queue_health_bar(unsigned char previous, unsigned char current)
 {
     unsigned char old_edge = 128 - previous;
     unsigned char new_edge = 128 - current;
     unsigned char first = (old_edge < new_edge ? old_edge : new_edge) >> 3;
-    unsigned char last = (old_edge > new_edge ? old_edge : new_edge) >> 3;
+    unsigned char last = ((old_edge > new_edge ? old_edge : new_edge) - 1) >> 3;
+    unsigned char edge_column = new_edge >> 3;
+    unsigned char edge_offset = new_edge & 7;
     unsigned char column;
-    unsigned char old_tile;
-    unsigned char new_tile;
+    unsigned char tile;
+    unsigned char right_tile;
 
     if (last > 15) {
         last = 15;
     }
     for (column = first; column <= last; ++column) {
-        old_tile = bar_left_tile(column, old_edge);
-        new_tile = bar_left_tile(column, new_edge);
-        if (old_tile != new_tile) {
-            ppu_queue(0x2040 + column, new_tile);
-            ppu_queue(0x2040 + 31 - column, bar_right_tile(new_tile));
+        if (column < edge_column) {
+            tile = BAR_BLANK_TILE;
+        } else if (column > edge_column || edge_offset == 0) {
+            tile = BAR_FULL_TILE;
+        } else {
+            tile = BAR_FULL_TILE + 8 - edge_offset;
         }
+        right_tile = tile > BAR_FULL_TILE ? tile + (BAR_LEFT_BASE - BAR_FULL_TILE) : tile;
+        ppu_queue(0x2040 + column, tile);
+        ppu_queue(0x2040 + 31 - column, right_tile);
     }
 }
 
@@ -253,8 +239,6 @@ int main(void)
     unsigned char previous_buttons = 0;
     unsigned char note = 0;
     unsigned char note_frame = 0;
-    unsigned char demo_frame = 0;
-    unsigned char demo_event = 0;
     unsigned char flash_frames = 0;
     unsigned char laser_frames = 0;
     unsigned char laser_stage = 0;
@@ -295,7 +279,9 @@ int main(void)
     waitvsync();
     initialize_stars();
     start_note(note);
-    musical_clock_init(MUSICAL_DEFAULT_BPM);
+    musical_clock_init(event_song_bpm);
+    musical_clock_set_origin(event_song_preroll);
+    event_scheduler_init();
     previous_vblank = (unsigned int)clock();
 
     for (;;) {
@@ -371,16 +357,7 @@ int main(void)
             palette_update = PALETTE_NORMAL;
         }
         if (!game_over) {
-            if (demo_frame == 0) {
-                if (projectile_spawn(demo_event & 7,
-                                     (demo_event ^ (demo_event >> 3)) & 1,
-                                     1 + (demo_event >> 3))) {
-                    demo_event = (demo_event + 1) & 31;
-                }
-            }
-            if (++demo_frame == 18) {
-                demo_frame = 0;
-            }
+            event_scheduler_step();
         }
         current_health = health_get();
         if (current_health != displayed_health) {

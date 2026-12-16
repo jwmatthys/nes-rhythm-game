@@ -13,10 +13,12 @@ unsigned char musical_conversion_status;
 
 static uint32_t phase;
 static uint32_t increment;
+static uint32_t origin;
 
 unsigned char __fastcall__ musical_clock_init(unsigned char bpm)
 {
     musical_bpm = bpm;
+    origin = 0;
     if (bpm == 0) {
         musical_clock_reset();
         return 0;
@@ -30,7 +32,7 @@ void musical_clock_reset(void)
 {
     musical_frame = 0;
     musical_beat = 0;
-    musical_beat_boundary = 1;
+    musical_beat_boundary = origin == 0;
     musical_conversion_status = MUSICAL_CONVERSION_OK;
     if (musical_bpm == 0) {
         musical_clock_fault = MUSICAL_CLOCK_INVALID_TEMPO;
@@ -38,6 +40,12 @@ void musical_clock_reset(void)
     }
     musical_clock_fault = 0;
     phase = (increment - 1) / 2;
+}
+
+void __fastcall__ musical_clock_set_origin(uint32_t frame)
+{
+    origin = frame;
+    musical_clock_reset();
 }
 
 void __fastcall__ musical_clock_observe(uint16_t elapsed_vblanks)
@@ -57,6 +65,10 @@ void musical_clock_advance(void)
         return;
     }
     ++musical_frame;
+    if (musical_frame <= origin) {
+        musical_beat_boundary = musical_frame == origin;
+        return;
+    }
     phase += increment;
     musical_beat_boundary = 0;
     if (phase >= QUARTER_FRAME_NUMERATOR) {
