@@ -12,6 +12,7 @@ const projectiles = addressOf("projectiles");
 const health = addressOf("health_points");
 const orientation = addressOf("ship_orientation");
 const hullColors = addressOf("hull_colors");
+const clockFault = addressOf("musical_clock_fault");
 const crosshair = [0x21cf, 0x21d0, 0x21ef, 0x21f0];
 
 function createMachine() {
@@ -97,11 +98,7 @@ test("the pre-movement window is inclusive on both sides for every color, direct
               assert.notEqual(machine.state(7), 0, "outside the window before movement");
               assert.equal(machine.position(7), state === 2 ? 7 - speed : 7 + speed);
             }
-            assert.equal(machine.nes.cpu.mem[health], 100);
-            if (position === 7) {
-              machine.nes.buttonUp(1, Controller.BUTTON_A);
-              machine.advance(60, true);
-            }
+            assert.equal(machine.nes.cpu.mem[health], position === 7 ? 99 : 100);
           }
         }
       }
@@ -196,7 +193,7 @@ test("successful and missed shots show the same three-frame one-pixel laser", ()
     if (hit) machine.inject(7, 2, 0, 0, 1, 2);
     machine.nes.buttonDown(1, Controller.BUTTON_A);
     machine.advance();
-    assert.equal(machine.nes.cpu.mem[health], 100);
+    assert.equal(machine.nes.cpu.mem[health], hit ? 100 : 99);
     if (hit) assert.equal(machine.state(7), 0);
     machine.advance();
     assert.deepEqual(machine.tiles(), [86, 87, 88, 89], "one near-hull frame");
@@ -233,82 +230,80 @@ test("successful and missed shots show the same three-frame one-pixel laser", ()
   assert.deepEqual(animations[0], animations[1], "miss and hit use identical graphics");
 });
 
-test("miss cooldown lasts 60 frames and ignores presses, including a held press at expiry", () => {
+test("misses cost one health and fresh presses fire without a lockout", () => {
   const machine = createMachine();
   machine.advance(30);
   machine.clear();
   machine.nes.buttonDown(1, Controller.BUTTON_A);
   machine.advance();
-  assert.equal(machine.nes.cpu.mem[health], 100, "a miss causes no direct damage");
-  machine.nes.buttonUp(1, Controller.BUTTON_A);
-  machine.advance();
-  machine.nes.buttonDown(1, Controller.BUTTON_A);
-  machine.advance(56, true);
-  machine.clear();
-  machine.inject(7, 2, 0, 0, 1, 6);
-  machine.advance(3);
-  assert.equal(machine.state(7), 2, "holding through expiry never fires");
-  assert.equal(machine.position(7), 3);
-  machine.nes.buttonUp(1, Controller.BUTTON_A);
-  machine.advance();
-  machine.nes.buttonDown(1, Controller.BUTTON_A);
-  machine.advance();
-  assert.equal(machine.state(7), 0, "a fresh press after expiry works");
-
-  const boundary = createMachine();
-  boundary.advance(30);
-  boundary.clear();
-  boundary.nes.buttonDown(1, Controller.BUTTON_A);
-  boundary.advance();
-  boundary.nes.buttonUp(1, Controller.BUTTON_A);
-  boundary.advance(59, true);
-  boundary.clear();
-  boundary.inject(7, 2, 0, 0, 1, 6);
-  boundary.nes.buttonDown(1, Controller.BUTTON_A);
-  boundary.advance();
-  assert.equal(boundary.state(7), 0, "frame 60 after the miss is available");
-
-  const early = createMachine();
-  early.advance(30);
-  early.clear();
-  early.nes.buttonDown(1, Controller.BUTTON_A);
-  early.advance();
-  early.nes.buttonUp(1, Controller.BUTTON_A);
-  early.advance(58, true);
-  early.clear();
-  early.inject(7, 2, 0, 0, 1, 6);
-  early.nes.buttonDown(1, Controller.BUTTON_A);
-  early.advance();
-  assert.equal(early.state(7), 2, "frame 59 remains locked");
-  early.advance();
-  assert.deepEqual(early.tiles(), [50, 51, 52, 53], "an ignored press produces no blast");
-});
-
-test("cooldown ignores shots while rotation, movement, and collisions continue", () => {
-  const machine = createMachine();
-  machine.advance(30);
-  machine.clear();
-  machine.nes.buttonDown(1, Controller.BUTTON_A);
-  machine.advance();
-  machine.nes.buttonUp(1, Controller.BUTTON_A);
+  assert.equal(machine.nes.cpu.mem[health], 99);
   machine.inject(0, 1, 0, 0, 1, 80);
+  machine.advance(4);
+  assert.equal(machine.nes.cpu.mem[health], 99, "holding A does not repeat the cost");
+  assert.equal(machine.position(0), 76, "projectiles continue moving");
+  assert.deepEqual(machine.tiles(), [50, 51, 52, 53], "holding A does not restart the laser");
+  machine.nes.buttonUp(1, Controller.BUTTON_A);
   machine.advance();
-  assert.equal(machine.position(0), 79);
+  machine.clear();
   machine.inject(7, 2, 0, 0, 1, 6);
-  machine.inject(6, 3, 1, 1, 4, 12);
   machine.nes.buttonDown(1, Controller.BUTTON_A);
   machine.nes.buttonDown(1, Controller.BUTTON_RIGHT);
   machine.advance();
-  assert.equal(machine.state(7), 2, "ignored press cannot intercept");
-  assert.equal(machine.position(7), 5);
-  assert.equal(machine.position(0), 78);
-  assert.equal(machine.nes.cpu.mem[orientation], 1);
-  assert.equal(machine.nes.cpu.mem[health], 99, "inner collision still damages");
-  assert.deepEqual(machine.tiles(), [90, 91, 92, 93], "ignored press does not restart the blast");
-  machine.inject(6, 1, 1 - machine.nes.cpu.mem[hullColors + 8 + 1], 1, 1, 17);
+  assert.equal(machine.state(7), 0, "a fresh press immediately after a miss intercepts");
+  assert.equal(machine.nes.cpu.mem[health], 99, "a hit offsets the shot cost");
+  assert.equal(machine.nes.cpu.mem[orientation], 1, "rotation remains independent");
+  machine.nes.buttonUp(1, Controller.BUTTON_A);
   machine.advance();
-  assert.equal(machine.state(6), 0);
-  assert.equal(machine.nes.cpu.mem[health], 98, "outer collision still damages");
+  machine.nes.buttonDown(1, Controller.BUTTON_A);
+  machine.advance();
+  assert.equal(machine.nes.cpu.mem[health], 98, "another distinct miss costs one");
+  machine.advance();
+  assert.deepEqual(machine.tiles(), [86, 87, 88, 89], "a fresh miss restarts the blast");
+});
+
+test("successful shots have zero net cost for any target count, even at one health", () => {
+  for (const initial of [1, 50, 100]) {
+    for (const count of [1, 8]) {
+      const machine = createMachine();
+      machine.advance(30);
+      machine.clear();
+      machine.nes.cpu.mem[health] = initial;
+      const healthWrites = [];
+      const write = machine.nes.mmap.write.bind(machine.nes.mmap);
+      machine.nes.mmap.write = (address, value) => {
+        if (address === health) healthWrites.push(value);
+        write(address, value);
+      };
+      for (let slot = 0; slot < count; slot++) machine.inject(slot, 2, 0, slot, 1, 2);
+      machine.nes.buttonDown(1, Controller.BUTTON_A);
+      machine.advance();
+      assert.equal(machine.nes.cpu.mem[health], initial);
+      assert.ok(!healthWrites.includes(0), "the shot never transiently causes game over");
+      for (let slot = 0; slot < count; slot++) assert.equal(machine.state(slot), 0);
+      machine.nes.buttonDown(1, Controller.BUTTON_RIGHT);
+      machine.advance();
+      assert.equal(machine.nes.cpu.mem[orientation], 1, "the game remains active");
+    }
+  }
+});
+
+test("a missed shot at one health ends play without a hull collision flash", () => {
+  const machine = createMachine();
+  machine.advance(30);
+  machine.clear();
+  machine.nes.cpu.mem[health] = 1;
+  machine.inject(7, 1, 0, 0, 1, 80);
+  machine.nes.buttonDown(1, Controller.BUTTON_A);
+  machine.advance();
+  assert.equal(machine.nes.cpu.mem[health], 0);
+  assert.equal(machine.position(7), 79, "the fatal frame completes movement");
+  machine.nes.buttonDown(1, Controller.BUTTON_RIGHT);
+  machine.advance();
+  assert.deepEqual(machine.tiles(), [86, 87, 88, 89], "the fatal shot shows its blast");
+  machine.advance(6);
+  assert.equal(machine.nes.cpu.mem[orientation], 0);
+  assert.equal(machine.position(7), 79, "projectiles freeze after game over");
+  assert.equal(machine.nes.ppu.vramMem[0x3f01], 0x16, "a miss does not flash the hull");
 });
 
 test("rotation during a laser restores the current hull without altering the crosshair", () => {
@@ -402,4 +397,5 @@ test("interception and damaging collision coexist with independent flashes and s
   assert.ok(ticks(dma) + 514 * 3 < ticks(paletteWrites[0]));
   assert.ok(ticks(paletteWrites.at(-1)) + 250 < 20 * 341,
     "all updates, DMA, palette writes, and cleanup finish in vblank");
+  assert.equal(machine.nes.cpu.mem[clockFault], 0, "combined effects do not miss a frame");
 });

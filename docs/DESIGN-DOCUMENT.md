@@ -44,8 +44,8 @@ Each projectile progresses through the following sequence:
 4. **Hull entry:** A correctly aligned projectile passes through the hull. An incorrectly aligned projectile collides with it and causes damage.
 5. **Core interception:** The player presses A to destroy the projectile near the central crosshair.
 6. **Resolution:**
-    - A perfectly timed destruction restores health.
-    - An early or late destruction eliminates the projectile without restoring health.
+    - A perfectly timed shot will award 6 HP.
+    - An early or late successful shot awards 1 HP.
     - An undestroyed projectile strikes the inside of the hull and causes damage.
 
 The player must simultaneously monitor incoming projectiles, anticipate their arrival, rotate the hull, and perform accurately timed interceptions.
@@ -183,6 +183,9 @@ This limit is intended to balance gameplay complexity and NES hardware constrain
 
 Each projectile occupies one hardware sprite, ensuring that the eight\-sprites\-per\-scanline limit cannot be exceeded by projectiles alone.
 
+Waves are authored with at most one projectile scheduled to arrive at any
+particular musical time. Multiple projectiles may travel simultaneously.
+
 ---
 
 ## 5\. Hull Collision Mechanics
@@ -253,14 +256,16 @@ window includes positions both before and after the projectile crosses the
 center.
 
 Successfully intercepted projectiles disappear immediately and cannot cause
-subsequent damage. A successful shot has no cooldown. A shot that destroys no
-projectiles causes a one-second lockout but does not directly reduce health.
-The laser effect appears whether a shot succeeds or misses. During lockout,
-A presses have no effect and produce no blast; hull rotation and projectile
-movement continue normally.
+subsequent damage. Every shot costs 1 HP, whether it succeeds or misses, and
+there is no missed-shot cooldown. The laser effect appears on every shot.
+A missed shot therefore loses 1 HP; with one intercepted projectile, an
+imperfect hit awards 1 HP (net zero). One award applies per successful shot,
+regardless of how many projectiles it destroys. A future perfect hit will
+award 6 HP (net +5); musical judgments are not yet implemented.
 
-A perfectly timed interception will restore 5 HP per projectile; musical
-timing evaluation remains deferred.
+The shot's cost and award are netted before health is updated, so a
+successful shot at 1 HP does not cause a temporary game over. Current
+collision damage and any net shot loss are applied together after movement.
 
 ### 6.3 Timing accuracy
 
@@ -272,22 +277,26 @@ Three successful timing categories are defined:
 
 - The projectile is approaching the center.
 - The player destroys it before the ideal moment.
-- No health is restored.
+- Awards 1 HP.
 
 **Perfect**
 
 - The player destroys the projectile at its intended musical arrival time.
-- The ship regains 5 health.
+- Awards 6 HP.
 
 **Late**
 
 - The projectile has passed the center but remains within the valid interception window.
 - The player destroys it.
-- No health is restored.
+- Awards 1 HP.
 
 If the projectile is not destroyed before reaching the inner hull, it causes damage.
 
-The precise early, perfect, and late timing windows remain undecided.
+Perfect timing uses inclusive windows relative to the scheduled arrival:
+Easy ±3 frames, Normal ±2 frames (default), and Hard ±1 frame. This musical
+window is distinct from spatial interception eligibility. The maximum early
+and late interception windows remain undecided; the difficulty menu is
+future work.
 
 ---
 
@@ -310,16 +319,21 @@ Two actions can restore health.
 | Action | Health restored |
 | --- | --- |
 | Perfectly timed hull rotation | \+1 HP |
-| Perfectly timed projectile destruction | \+5 HP |
+| Early or late successful shot | \+1 HP per shot |
+| Perfectly timed successful shot | \+6 HP per shot |
 
 ### 7.3 Health loss
 
-Two events cause damage:
+Three events cause damage:
 
 - Projectile collision with the outer hull.
 - Projectile collision with the inner hull.
+- Each laser shot.
 
-Exact damage values remain undecided.
+Each hull collision causes 5 HP of damage; each shot costs 1 HP. Health is
+clamped between 0 and 100. The shot cost and its award are netted before
+collision damage is applied. Ordering of future rotation and perfect-shot
+rewards with simultaneous damage remains to be resolved.
 
 ### 7.4 Game over
 
@@ -353,20 +367,26 @@ Its spawn time is determined by:
 - Distance traveled.
 
 Projectiles with different speeds may arrive at the center on successive beats or subdivisions.
+At most one projectile is authored to arrive at each musical time.
 
 ### 8.2 Rhythmic rotation
 
-Rotating the hull precisely on a musical beat restores 1 HP.
+Each distinct rotation within ±3 NTSC frames of a quarter-note beat restores
+1 HP. Eighth notes, sixteenth notes, triplets, and other subdivisions do not
+independently reward rotation. Multiple distinct rotations in the same beat
+window can each earn health, even with no projectile approaching. The
+three-frame tolerance and repeated rewards are provisional pending playtesting.
 
 Rotating off the beat remains permitted and does not automatically cause damage.
 
-The precise timing tolerance for perfect rotation remains undecided.
 
 ### 8.3 Rhythmic destruction
 
-Destroying a projectile precisely at its scheduled arrival time restores 5 HP.
+Destroying a projectile within the selected perfect window will award 6 HP
+per successful shot.
 
-Successful early and late interceptions prevent damage but do not restore health.
+Successful early and late interceptions award 1 HP per shot, regardless of
+the number intercepted. Each shot costs 1 HP independently of the result.
 
 ### 8.4 Shared timing system
 
@@ -375,6 +395,7 @@ Projectile movement, music playback, and timing judgments must remain synchroniz
 The game should use a common musical timing reference rather than independent timing systems.
 
 The detailed implementation will be specified alongside the music engine.
+Each song has one fixed tempo; tempo changes within a song are not supported.
 
 ---
 
@@ -553,22 +574,21 @@ The prototype does not require:
 
 ## 13\. Open Design Questions
 
-The missed-shot penalty is resolved in Section 6. The following decisions
-are intentionally deferred.
+The current intended shot and health rules are in Sections 6–8. The following
+decisions are intentionally deferred.
 
 ### Gameplay
 
-- Exact outer and inner hull collision damage.
-- Whether rotating on the beat can restore health when no projectile is approaching.
 - Whether rotation has any cooldown beyond requiring a new button press.
+- Ordering of future rotation and perfect-shot rewards with simultaneous
+  collision damage at health boundaries.
+- How a future multi-projectile shot is judged if its targets have different
+  musical timing.
 
 ### Timing
 
-- Perfect rotation timing tolerance.
-- Perfect destruction timing tolerance.
 - Maximum early and late interception windows.
-- Handling of simultaneous musical events.
-- Whether rotation recovery applies only to quarter\-note beats or also to subdivisions.
+- Other simultaneous musical-event behavior.
 
 ### Graphics
 
@@ -581,7 +601,6 @@ are intentionally deferred.
 - Music playback engine.
 - Musical event format.
 - Song structure.
-- Tempo changes.
 - MusicXML integration.
 
 ---
@@ -634,7 +653,7 @@ These additions should preserve the simplicity of the core mechanics.
 
 ### Notes for the next revision
 
-I deliberately left the timing windows and collision damage unresolved.
+The maximum early and late interception windows remain unresolved.
 
 One technical issue also deserves attention before implementation: **the four\-color hull needs to rotate in 45\-degree steps while remaining a background graphic.** We should prototype the NES tile and palette arrangements early, particularly the speed of switching orientations.
 

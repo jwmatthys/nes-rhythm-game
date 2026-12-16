@@ -1,0 +1,129 @@
+#include "musical_clock.h"
+
+#define FRAME_RATE_DENOMINATOR 655171UL
+#define QUARTER_FRAME_NUMERATOR 2362500000UL
+#define TICK_FRAME_NUMERATOR 24609375UL
+
+uint32_t musical_frame;
+uint32_t musical_beat;
+unsigned char musical_beat_boundary;
+unsigned char musical_bpm;
+unsigned char musical_clock_fault;
+unsigned char musical_conversion_status;
+
+static uint32_t phase;
+static uint32_t increment;
+
+unsigned char __fastcall__ musical_clock_init(unsigned char bpm)
+{
+    musical_bpm = bpm;
+    if (bpm == 0) {
+        musical_clock_reset();
+        return 0;
+    }
+    increment = (uint32_t)bpm * FRAME_RATE_DENOMINATOR;
+    musical_clock_reset();
+    return 1;
+}
+
+void musical_clock_reset(void)
+{
+    musical_frame = 0;
+    musical_beat = 0;
+    musical_beat_boundary = 1;
+    musical_conversion_status = MUSICAL_CONVERSION_OK;
+    if (musical_bpm == 0) {
+        musical_clock_fault = MUSICAL_CLOCK_INVALID_TEMPO;
+        return;
+    }
+    musical_clock_fault = 0;
+    phase = (increment - 1) / 2;
+}
+
+void __fastcall__ musical_clock_observe(uint16_t elapsed_vblanks)
+{
+    if (elapsed_vblanks != 1) {
+        musical_clock_fault |= MUSICAL_CLOCK_OVERRUN;
+    }
+}
+
+void musical_clock_advance(void)
+{
+    if (musical_clock_fault != 0) {
+        return;
+    }
+    if (musical_frame == UINT32_MAX) {
+        musical_clock_fault |= MUSICAL_CLOCK_EXHAUSTED;
+        return;
+    }
+    ++musical_frame;
+    phase += increment;
+    musical_beat_boundary = 0;
+    if (phase >= QUARTER_FRAME_NUMERATOR) {
+        phase -= QUARTER_FRAME_NUMERATOR;
+        ++musical_beat;
+        musical_beat_boundary = 1;
+    }
+}
+
+/* Binary multiply/divide avoids a 64-bit intermediate on cc65. */
+static uint32_t convert(uint32_t value, uint32_t numerator, uint32_t denominator)
+{
+    uint32_t whole;
+    uint32_t fraction;
+    uint32_t remainder = 0;
+    uint32_t result = 0;
+    unsigned char i;
+
+    musical_conversion_status = MUSICAL_CONVERSION_OK;
+    if (musical_bpm == 0) {
+        musical_conversion_status = MUSICAL_CONVERSION_INVALID_TEMPO;
+        return UINT32_MAX;
+    }
+    whole = numerator / denominator;
+    fraction = numerator % denominator;
+    for (i = 0; i < 32; ++i) {
+        unsigned char bit = (value & 0x80000000UL) != 0;
+        value <<= 1;
+        if (result & 0x80000000UL) {
+            musical_conversion_status = MUSICAL_CONVERSION_OVERFLOW;
+            return UINT32_MAX;
+        }
+        result <<= 1;
+        remainder <<= 1;
+        if (bit) {
+            if (UINT32_MAX - result < whole) {
+                musical_conversion_status = MUSICAL_CONVERSION_OVERFLOW;
+                return UINT32_MAX;
+            }
+            result += whole;
+            remainder += fraction;
+        }
+        while (remainder >= denominator) {
+            remainder -= denominator;
+            if (result == UINT32_MAX) {
+                musical_conversion_status = MUSICAL_CONVERSION_OVERFLOW;
+                return UINT32_MAX;
+            }
+            ++result;
+        }
+    }
+    if (remainder * 2 >= denominator) {
+        if (result == UINT32_MAX) {
+            musical_conversion_status = MUSICAL_CONVERSION_OVERFLOW;
+            return UINT32_MAX;
+        }
+        ++result;
+    }
+    return result;
+}
+
+uint32_t __fastcall__ musical_ticks_to_frames(uint32_t ticks)
+{
+    return convert(ticks, TICK_FRAME_NUMERATOR, increment);
+}
+
+uint32_t __fastcall__ musical_frames_to_ticks(uint32_t frames)
+{
+    return convert(frames, increment, TICK_FRAME_NUMERATOR);
+}

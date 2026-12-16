@@ -8,6 +8,9 @@ const labels = fs.readFileSync("build/nes.lbl", "utf8");
 const projectilesAddress = Number.parseInt(
   labels.match(/^al ([0-9a-f]+) \._projectiles$/im)[1], 16,
 );
+const healthAddress = Number.parseInt(
+  labels.match(/^al ([0-9a-f]+) \._health_points$/im)[1], 16,
+);
 
 function runDemo() {
   let frame = 0;
@@ -34,6 +37,7 @@ function runDemo() {
 
   for (frame = 0; frame < 1200; frame++) {
     const displayedOam = Uint8Array.from(nes.ppu.spriteMem);
+    if (frame >= 10) nes.cpu.mem[healthAddress] = 100;
     if (frame % 2 === 0) {
       nes.buttonUp(1, Controller.BUTTON_LEFT);
       nes.buttonDown(1, Controller.BUTTON_RIGHT);

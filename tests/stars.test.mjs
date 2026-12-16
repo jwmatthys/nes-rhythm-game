@@ -128,7 +128,7 @@ test("stars survive rotation, laser, and a collision flash without runtime write
   machine.nes.buttonDown(1, Controller.BUTTON_RIGHT);
   machine.nes.buttonDown(1, Controller.BUTTON_A);
   machine.advance();
-  assert.equal(memory[health], 99);
+  assert.equal(memory[health], 94, "a miss and an outer collision both cost health");
   for (let frame = 0; frame < 40; frame++) {
     if (frame % 2 === 0) {
       machine.nes.buttonUp(1, Controller.BUTTON_RIGHT);

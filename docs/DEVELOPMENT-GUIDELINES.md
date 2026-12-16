@@ -38,6 +38,36 @@ unnecessary dependencies and do not implement deferred features without
 permission. Document provisional values as provisional; do not resolve open
 design questions by assumption.
 
+## Persistent macOS toolchain
+
+Install cc65 with Homebrew as described in [README.md](../README.md), and
+verify `cl65`, `ca65`, and `ld65` are on `PATH`. The stable 2.19 package
+uses the NES PPU buffer at `$0200`, conflicting with this game's OAM shadow;
+it built successfully but failed the existing JSNES regressions. Use
+`brew install --HEAD cc65` after unlinking stable, then run the ROM tests.
+The tested HEAD revision is `02647328e`; future revisions must be revalidated.
+
+If Homebrew refuses to build HEAD because the installed Xcode command-line
+tools are outdated, update them first. If that is unavailable, the verified
+fallback builds the source Homebrew already fetched into a persistent
+user-owned prefix, without changing the cc65 runtime or linker configuration:
+
+```sh
+brew fetch --HEAD cc65
+make -C "$(brew --cache --HEAD cc65)" -j4 PREFIX="$HOME/.local/opt/cc65-head"
+make -C "$(brew --cache --HEAD cc65)" PREFIX="$HOME/.local/opt/cc65-head" install
+export PATH="$HOME/.local/opt/cc65-head/bin:$PATH"
+command -v cl65 ca65 ld65
+cl65 --version
+make
+npm test
+```
+
+Add the `PATH` export to the user's shell startup configuration for later
+sessions. The source cache can be cleaned after installation; the installed
+toolchain remains in the persistent prefix. This fallback is not a
+Homebrew-managed HEAD installation.
+
 ## NES constraints
 
 - Preserve original NTSC NES compatibility and deterministic frame-based

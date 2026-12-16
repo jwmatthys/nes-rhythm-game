@@ -137,7 +137,7 @@ test("outer crossings match actual CHR colors for every direction, orientation, 
               assert.equal(projectile[0], 0,
                 `mismatch rejected: orientation ${orientation}, direction ${direction}, speed ${speed}, gap ${gap}`);
               assert.equal(machine.nes.cpu.mem[0x0200 + 7 * 4], 0xff);
-              assert.equal(machine.nes.cpu.mem[healthAddress], 99);
+              assert.equal(machine.nes.cpu.mem[healthAddress], 95);
             }
           }
         }
@@ -194,7 +194,7 @@ test("admitted projectiles survive rotation, cross the center, and stop at the o
       assert.equal(last[0], 3);
       assert.ok(last[4] < 13 && last[4] + speed >= 13);
       assert.equal(machine.nes.cpu.mem[0x0200 + 7 * 4], 0xff);
-      assert.equal(machine.nes.cpu.mem[healthAddress], 99);
+      assert.equal(machine.nes.cpu.mem[healthAddress], 95);
       machine.advance();
       assert.deepEqual(machine.palette(), [0x30, 0x30, 0x30], "inner impact flashes");
     }
@@ -212,7 +212,7 @@ test("rejection flashes the whole hull for six frames and retriggers during rota
   machine.nes.buttonUp(1, Controller.BUTTON_RIGHT);
   assert.equal(machine.nes.cpu.mem[orientationAddress], 1);
   assert.equal(machine.projectile(7)[0], 0);
-  assert.equal(machine.nes.cpu.mem[healthAddress], 99);
+  assert.equal(machine.nes.cpu.mem[healthAddress], 95);
   machine.advance();
   assert.deepEqual(machine.palette(), [0x30, 0x30, 0x30]);
   machine.advance();
@@ -232,7 +232,7 @@ test("rejection flashes the whole hull for six frames and retriggers during rota
   machine.advance();
   assert.equal(machine.projectile(6)[0], 2, "logical colors still admit matches while white");
   assert.equal(machine.projectile(7)[0], 0, "logical colors still reject mismatches while white");
-  assert.equal(machine.nes.cpu.mem[healthAddress], 98, "only the mismatch causes damage");
+  assert.equal(machine.nes.cpu.mem[healthAddress], 90, "only the mismatch causes damage");
   const position = machine.projectile(6)[4];
   for (let frame = 0; frame < 6; frame++) {
     machine.advance();

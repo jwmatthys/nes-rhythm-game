@@ -78,11 +78,13 @@ Controller 1 is strobed at `$4016` and read serially. Only Left, Right, and
 A are used. New presses are detected against the previous frame; simultaneous
 opposing directions cancel, and a held direction or A does not repeat.
 
-Each active gameplay frame applies rotation first, then checks an available
+Each active gameplay frame applies rotation first, then checks a new
 A press against the pre-movement projectile state. The interception removes
 all admitted projectiles at distance 0 through 6 on either side of center;
 6 is provisional. The remaining projectiles advance and resolve collisions.
-Damage is applied, visual updates are queued, and a deterministic demo event
+The shot costs 1 HP and a hit offsets that cost once, regardless of target
+count. Net shot loss and collision damage are combined and applied once,
+then visual updates are queued, and a deterministic demo event
 is spawned every 18 frames if a slot is available; a full pool retries the
 same event at the next interval. The 32-event demo is not music-driven.
 
@@ -102,8 +104,8 @@ always damages the ship. Crossing checks account for movement steps that
 skip a boundary.
 
 [health.c](../src/health.c) clamps health to 0–100; restoration exists as an
-API but is not called by gameplay. Both collision types currently inflict
-provisional 1-HP damage. The green background bar uses partial-width CHR
+API but the net-zero hit needs no health update. Both collision types inflict
+5-HP damage per projectile. The green background bar uses partial-width CHR
 tiles and changes symmetrically by two pixels per HP. At zero health,
 spawning, movement, rotation, and shooting stop; the final display remains
 and ongoing flash/laser and muted audio timing can finish or continue.
@@ -114,11 +116,9 @@ An accepted A press starts or restarts three displayed laser frames: one
 near-hull frame and two extended frames. Four diagonal white beams are
 pre-rendered over hull-corner and crosshair tiles. Rotation and laser updates
 are composed from the current orientation, then normal tiles are restored.
-Both hits and misses show the same effect. A hit has no cooldown; a miss
-sets the provisional 60-frame lockout. The miss frame counts as the first:
-the counter decrements at the start of later frames and a fresh press is
-accepted when it reaches zero, 60 frames after the miss. Input edges are
-still consumed during lockout. Movement, rotation, and damage continue.
+Both hits and misses show the same effect. Every new A press fires without
+lockout, and a new shot restarts the animation. Movement, rotation, and
+collision processing remain independent.
 Independent six-frame hull flashes change palette 0, not collision colors,
 and do not alter the star, health, or projectile palettes.
 
@@ -138,3 +138,31 @@ framebuffers, registers, OAM, labels, and PPU timing, and sometimes inject
 controlled state to cover edge cases. They are emulator-based tests, not
 proof of original-hardware behavior. See [README.md](../README.md) for
 commands and dependencies.
+
+## Musical clock
+
+[musical_clock.c](../src/musical_clock.c) provides a 32-bit active-frame
+transport, quarter-beat counter and boundary flag, with one integer tempo
+from 1 through 255 BPM (currently 120). Frame zero is the first gameplay
+iteration. The clock advances after each active iteration, including one
+that causes game over, then freezes. Its exact fractional remainder projects
+absolute beats to the nearest NTSC frame, with ties later; it does not
+repeatedly round a beat duration. Conversion functions support 96 ticks per
+quarter using bounded 32-bit arithmetic. Conversions are separate absolute
+projections, not exact inverses, and are not called in the frame loop.
+Invalid tempo, conversion overflow, frame exhaustion and missed vblanks are
+exposed through the API. See
+[MUSICAL-TIMING-ARCHITECTURE.md](MUSICAL-TIMING-ARCHITECTURE.md) for formulas,
+fault semantics and limitations.
+
+The loop samples cc65's atomically read `clock()` NMI counter after its
+time-critical PPU/DMA work, detects gaps with 16-bit modular subtraction,
+and freezes the transport on a detected gap. The standard runtime's NMI and
+PPU ordering remain unchanged. The detection cannot distinguish one NMI from
+1 plus a multiple of 65,536 NMIs between samples; it is not a general
+long-duration watchdog.
+
+The demo still uses its existing 18-frame scheduler; timing judgments,
+music-driven arrivals, recovery, pause, and audio playback remain
+unimplemented. Future authored events and audio should use this clock, not
+an independent transport.

@@ -1,5 +1,7 @@
 #include <nes.h>
+#include <time.h>
 #include "health.h"
+#include "musical_clock.h"
 #include "projectiles.h"
 
 #define PULSE1_CONTROL (*(volatile unsigned char*)0x4000)
@@ -22,7 +24,7 @@
 #define PULSE_SILENT 0xb0
 #define FLASH_FRAMES 6
 #define LASER_FRAMES 3
-#define MISSED_SHOT_COOLDOWN_FRAMES 60
+#define SHOT_COST 1
 #define CROSSHAIR_TILE 50
 #define LASER_CORNER_TILE 70
 #define LASER_NEAR_TILE 86
@@ -257,14 +259,17 @@ int main(void)
     unsigned char laser_frames = 0;
     unsigned char laser_stage = 0;
     unsigned char previous_laser_stage;
-    unsigned char shot_cooldown = 0;
     unsigned char hull_changed;
     unsigned char intercepted;
+    unsigned char shot_damage;
     unsigned char palette_update = 0;
     unsigned char displayed_health = HEALTH_MAX;
     unsigned char damage;
     unsigned char current_health;
     unsigned char game_over = 0;
+    unsigned char active_frame;
+    unsigned int previous_vblank;
+    unsigned int current_vblank;
 
     health_init();
     APU_STATUS = 0;
@@ -290,6 +295,8 @@ int main(void)
     waitvsync();
     initialize_stars();
     start_note(note);
+    musical_clock_init(MUSICAL_DEFAULT_BPM);
+    previous_vblank = (unsigned int)clock();
 
     for (;;) {
         waitvsync();
@@ -302,18 +309,20 @@ int main(void)
             set_hull_palette(palette_update == PALETTE_WHITE);
             palette_update = 0;
         }
+        current_vblank = (unsigned int)clock();
+        musical_clock_observe(current_vblank - previous_vblank);
+        previous_vblank = current_vblank;
         if (health_get() == 0) {
             game_over = 1;
         }
+        active_frame = !game_over;
         damage = 0;
+        shot_damage = 0;
         intercepted = 0;
         hull_changed = 0;
         previous_laser_stage = laser_stage;
         if (laser_frames != 0) {
             --laser_frames;
-        }
-        if (shot_cooldown != 0) {
-            --shot_cooldown;
         }
         if (!game_over) {
             buttons = read_controller() &
@@ -328,16 +337,16 @@ int main(void)
                 ship_orientation = (ship_orientation + 1) & 7;
                 hull_changed = 1;
             }
-            if ((pressed & JOY_BTN_A_MASK) && shot_cooldown == 0) {
+            if (pressed & JOY_BTN_A_MASK) {
                 intercepted = projectiles_intercept();
                 laser_frames = LASER_FRAMES;
                 if (intercepted == 0) {
-                    shot_cooldown = MISSED_SHOT_COOLDOWN_FRAMES;
+                    shot_damage = SHOT_COST;
                 }
             }
             damage = projectiles_step(ship_orientation);
-            if (damage != 0) {
-                health_damage(damage);
+            if (damage != 0 || shot_damage != 0) {
+                health_damage(damage + shot_damage);
                 if (health_get() == 0) {
                     game_over = 1;
                 }
@@ -397,6 +406,9 @@ int main(void)
             } else if (note_frame == NOTE_FRAMES - 1) {
                 PULSE1_CONTROL = PULSE_SILENT;
             }
+        }
+        if (active_frame) {
+            musical_clock_advance();
         }
     }
 }

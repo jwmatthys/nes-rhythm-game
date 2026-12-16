@@ -169,11 +169,11 @@ test("inner damage is unconditional and each projectile damages only once", () =
         machine.nes.cpu.mem[healthAddress] = 100;
         machine.inject(7, 3, color, direction, 4, 12);
         machine.advance();
-        assert.equal(machine.health(), 99);
+        assert.equal(machine.health(), 95);
         assert.equal(machine.nes.cpu.mem[projectilesAddress + 7 * 6], 0);
         assert.equal(machine.nes.cpu.mem[0x0200 + 7 * 4], 0xff);
         machine.advance();
-        assert.equal(machine.health(), 99, "the resolved projectile cannot damage twice");
+        assert.equal(machine.health(), 95, "the resolved projectile cannot damage twice");
         assert.equal(machine.nes.ppu.vramMem[0x3f01], 0x30, "inner impact flashes");
       }
     }

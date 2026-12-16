@@ -7,8 +7,8 @@
 #define HULL_OUTER_RADIUS 16
 #define HULL_INNER_RADIUS 13
 #define INTERCEPTION_RADIUS 6
-#define OUTER_HULL_DAMAGE 1
-#define INNER_HULL_DAMAGE 1
+#define OUTER_HULL_DAMAGE 5
+#define INNER_HULL_DAMAGE 5
 
 Projectile projectiles[PROJECTILE_LIMIT];
 extern const unsigned char hull_colors[32];

@@ -10,7 +10,9 @@ The [docs/](docs/) directory contains the
 [game design](docs/DESIGN-DOCUMENT.md), [implementation architecture](docs/ARCHITECTURE.md),
 [status and verification](docs/IMPLEMENTATION-STATUS.md),
 [decision log](docs/DECISIONS.md), and
-[development guidelines](docs/DEVELOPMENT-GUIDELINES.md).
+[development guidelines](docs/DEVELOPMENT-GUIDELINES.md). The
+[musical timing architecture](docs/MUSICAL-TIMING-ARCHITECTURE.md) describes
+the implemented clock and the still-proposed event and audio systems.
 
 ## Toolchain
 
@@ -33,6 +35,10 @@ sudo apt update
 sudo apt install cc65 make python3
 ```
 
+Check the installed cc65 version and NES runtime: the stable 2.19 runtime
+described below is incompatible with this project on Linux as well. A newer
+cc65 revision is needed if the distribution still ships that runtime.
+
 Install Mesen 2 from its official releases
 ([Mesen 2 releases](https://github.com/SourMesen/Mesen2/releases)). The
 available Linux package depends on the system architecture. If its executable
@@ -48,11 +54,33 @@ and Python 3, then install a compatible Mesen 2 release.
 
 ### macOS considerations
 
-Install cc65 with Homebrew (`brew install cc65`) or use another cc65
-distribution. Make is commonly available through the Xcode command-line
-tools. Install the Mesen 2 macOS application separately and set `EMULATOR` to
-its executable path if it is not on `PATH`. The toolchain and emulator must
-match the host architecture.
+Install Homebrew, then install cc65 persistently:
+
+```sh
+brew install cc65
+```
+
+The Homebrew stable 2.19 NES runtime uses `$0200` for its PPU buffer and is
+incompatible with this game's OAM layout. Use a newer cc65 HEAD instead:
+
+```sh
+brew unlink cc65
+brew install --HEAD cc65
+command -v cl65 ca65 ld65
+cl65 --version
+```
+
+If Homebrew refuses the HEAD build because the Xcode command-line tools are
+too old, update them or follow the documented source-build fallback in
+[development guidelines](docs/DEVELOPMENT-GUIDELINES.md). Revision
+`02647328e` was tested. Ensure the intended `bin` directory is on `PATH`
+before the Homebrew stable binaries, and run `make` and `npm test` after
+changing toolchain versions.
+
+Make is commonly available through the Xcode command-line tools. Install the
+Mesen 2 macOS application separately and set `EMULATOR` to its executable
+path if it is not on `PATH`. The toolchain and emulator must match the host
+architecture.
 
 ## Build and test
 
@@ -88,10 +116,12 @@ rotates 45 degrees; holding a key does not repeat. Opposing directions cancel,
 and releasing one while still holding the other does not count as a new press.
 Press **X** (NES A) to intercept projectiles near the crosshair. Each new press
 intercepts all eligible projectiles; holding X does not repeat the attempt.
-A missed shot locks firing for one second, but rotation still works.
+Each shot costs 1 HP; a successful interception offsets that cost once,
+regardless of target count. There is no firing cooldown.
 
-Run `npm test` for ROM layout, JSNES spacecraft, projectile collisions,
-health, interception, stars, game over, input, vblank, and muted-audio timing checks.
+Run `npm test` for ROM layout, JSNES musical-clock, spacecraft, projectile
+collisions, health, interception, stars, game over, input, vblank, and
+muted-audio timing checks.
 JSNES is an additional development aid, not a substitute for testing on
 accurate emulators or original hardware.
 
@@ -131,7 +161,8 @@ game specification.
 
 The ROM displays a rotating spacecraft, health bar, and repeating projectile
 demonstration against a static star field, and retains the muted pulse-1 audio
-test. Left and Right rotate, and A intercepts. The ROM does not yet include
+test. Left and Right rotate, and A intercepts. A fixed-tempo musical clock
+runs independently of gameplay judgments; the ROM does not yet include
 rhythm evaluation, pause, menus, or a music engine. See the
 [implementation status](docs/IMPLEMENTATION-STATUS.md) for verification,
 provisional values, and known differences from the design, and the
