@@ -119,7 +119,7 @@ new record when a decision changes and identify the record it supersedes.
 
 ## D11 — Defer audio integration
 
-- **Status:** Current development decision; music remains planned.
+- **Status:** Superseded by D24; retained for historical context.
 - **Context:** A frame-timed APU register test exists, but gameplay is not
   synchronized to music.
 - **Decision:** Keep pulse playback disabled while retaining the scheduler
@@ -162,7 +162,7 @@ new record when a decision changes and identify the record it supersedes.
 
 ## D14 — Frame-stamped judgments and future audio
 
-- **Status:** Proposed architecture, not implemented or finalized.
+- **Status:** Frame-stamped judgments implemented; audio integrated in D24.
 - **Context:** Input, multiple projectile targets, and future APU commands
   must remain synchronized without changing current interception semantics.
 - **Decision:** Recommend one controller sample per active frame, judgments
@@ -170,8 +170,7 @@ new record when a decision changes and identify the record it supersedes.
 - **Rationale:** A shared frame reference prevents independent timing clocks
   from drifting while preserving pre-movement interception.
 - **Consequences:** Accuracy is limited by frame sampling and output latency;
-  timing windows, reward policies, pause behavior, and audio engine details
-  require approval and verification.
+  pause behavior and audio engine details remain open.
 - **Related files:** [timing proposal](MUSICAL-TIMING-ARCHITECTURE.md),
   [main](../src/main.c).
 
@@ -189,8 +188,8 @@ new record when a decision changes and identify the record it supersedes.
 
 ## D16 — Rotation and interception timing rewards
 
-- **Status:** Confirmed design; rotation tolerance and repeated rewards provisional.
-- **Context:** Musical judgment and health rewards are not yet implemented.
+- **Status:** Implemented; rotation tolerance and repeated rewards provisional.
+- **Context:** Musical judgment and health rewards share one transport.
 - **Decision:** Each distinct rotation within ±3 frames of a quarter beat
   earns 1 HP, even repeatedly or without an approaching projectile.
   Interception perfect windows are inclusive: Easy ±3, Normal ±2 (default),
@@ -198,7 +197,7 @@ new record when a decision changes and identify the record it supersedes.
 - **Rationale:** Explicit user design decision; the provisional rotation
   rules are subject to playtesting.
 - **Consequences:** Subdivisions do not independently reward rotations;
-  difficulty selection and timing judgments remain future work.
+  a difficulty-selection menu remains future work.
 - **Related files:** [design](DESIGN-DOCUMENT.md), [timing](MUSICAL-TIMING-ARCHITECTURE.md).
 
 ## D17 — Shot costs and collision damage
@@ -215,7 +214,7 @@ new record when a decision changes and identify the record it supersedes.
 
 ## D18 — Exact shared frame clock
 
-- **Status:** Implemented; audio remains proposed.
+- **Status:** Implemented; audio integration added in D24.
 - **Context:** The game needs a fixed-tempo musical reference without
   changing current gameplay.
 - **Decision:** Advance one 32-bit transport per active frame and derive
@@ -225,14 +224,14 @@ new record when a decision changes and identify the record it supersedes.
   drift without replacing the standard NMI or adding an independent clock.
 - **Consequences:** Tempo is 1–255 integer BPM, currently 120; conversion
   APIs report invalid input or overflow. NMI gap detection has the
-  documented 16-bit aliasing limit. No musical judgments or audio are
-  implemented.
+  documented 16-bit aliasing limit. Musical judgments use this clock;
+  audio was subsequently integrated in D24.
 - **Related files:** [clock](../src/musical_clock.c),
   [architecture](MUSICAL-TIMING-ARCHITECTURE.md).
 
 ## D19 — Net shot cost and per-shot award
 
-- **Status:** Confirmed design; imperfect shots and collision damage implemented.
+- **Status:** Confirmed design; shot and collision rules implemented.
 - **Context:** A shot can intercept multiple projectiles, and a temporary
   zero health must not end the game before its award.
 - **Decision:** Each shot costs 1 HP; any successful imperfect shot awards
@@ -241,8 +240,8 @@ new record when a decision changes and identify the record it supersedes.
 - **Rationale:** Explicit user decision; the net shot result is calculated
   before health is updated.
 - **Consequences:** Current misses lose 1 HP and hits are net zero; net shot
-  loss and collision damage are combined after movement. Perfect judgment,
-  rotation rewards, and mixed-target musical judgment remain future work.
+  loss and collision damage are combined after movement. D22 specifies
+  mixed-target judgment and same-frame reward ordering.
 - **Related files:** [design](DESIGN-DOCUMENT.md), [main](../src/main.c),
   [projectiles](../src/projectiles.c).
 
@@ -281,3 +280,61 @@ new record when a decision changes and identify the record it supersedes.
   exhaustive guarantee.
 - **Related files:** [sprite routine](../asm/projectile_sprite.s),
   [architecture](ARCHITECTURE.md), [frame budget test](../tests/frame-budget.test.mjs).
+
+## D22 — Mixed timing and atomic frame health
+
+- **Status:** Confirmed user decision; implemented in Phase C.
+- **Context:** One shot can intercept projectiles with different arrival
+  frames, and rewards can coincide with collision damage at 0 or 100 HP.
+- **Decision:** One shot earns the perfect award if any intercepted target
+  is perfect. Net rotation, shot and collision changes together, then clamp
+  health once at the end of movement.
+- **Rationale:** Explicit user choices resolve the prior open gameplay rules.
+- **Consequences:** A reward can offset otherwise fatal same-frame damage;
+  it is not lost at the upper health bound before simultaneous damage.
+  Each slot points to its immutable ROM event; the measured 6502 comparison
+  preserves frame-budget headroom without wrapping timestamps.
+- **Related files:** [design](DESIGN-DOCUMENT.md),
+  [timing](MUSICAL-TIMING-ARCHITECTURE.md), [projectiles](../src/projectiles.c),
+  [comparison](../asm/timing.s), [main](../src/main.c).
+
+## D23 — Proposed shared-transport audio
+
+- **Status:** Proposed architecture; the D1 subset was implemented in D24.
+- **Context:** Audio must follow fixed-tempo beats and projectile arrivals
+  without a second musical clock or a regression in the measured frame budget.
+- **Decision:** Recommend tick-authored music compiled to bounded,
+  absolute-frame ROM commands, dispatched after gameplay on the existing
+  `musical_frame`. Use silent pre-roll; an authored tick-zero note begins at
+  beat zero, not at power-on. Replace the independent muted test when
+  playback is separately authorized.
+- **Rationale:** Offline absolute projection shares the compiler's exact
+  rounding and avoids runtime tempo arithmetic and cumulative drift.
+- **Consequences:** Start with pulse 1; consider pulse 2, triangle and noise
+  later. DMC and sound effects remain deferred. Recommend muting on game
+  over or timing/scheduler faults, while preserving the fatal-frame clock
+  advance. An estimated 1,000-cycle audio target and the event-density limit
+  require implementation measurements, not assumptions.
+- **Related files:** [audio architecture](AUDIO-ARCHITECTURE.md),
+  [timing architecture](MUSICAL-TIMING-ARCHITECTURE.md).
+
+## D24 — Single-channel shared-clock playback
+
+- **Status:** Implemented in D1; supersedes the audio deferral in D11.
+- **Context:** The existing muted test used an independent frame counter,
+  and the first C event decoder exceeded the measured frame budget.
+- **Decision:** Replace the test with a bounded 8-byte-event Pulse 1 ROM
+  fixture, dispatched against `musical_frame` after gameplay and before clock
+  advancement. Use C for setup and fixture data and a measured 6502 hot
+  path for decoding; silence once on game over, clock/scheduler failure,
+  invalid/late audio, or end. Reject fixture use with a different BPM or
+  pre-roll rather than silently desynchronize it.
+- **Rationale:** Frame-stamped events retain the existing transport, while
+  the measured assembly avoids the C decoder's heavy-frame regression.
+- **Consequences:** Only the 120 BPM, 134-frame pre-roll fixture is supported;
+  no DMC, effects or multichannel music are implemented. JSNES sample and
+  timing tests pass, but the conservative synthetic large-redraw stress
+  exceeds the provisional 28,000-cycle target. Listening, NEStopia and
+  original hardware remain unverified.
+- **Related files:** [audio player](../src/audio_player.c),
+  [dispatcher](../asm/audio_player.s), [audio architecture](AUDIO-ARCHITECTURE.md).

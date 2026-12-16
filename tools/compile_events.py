@@ -18,6 +18,11 @@ def integer(value, name, minimum, maximum):
     return value
 
 
+def tick_to_frame(tick, bpm):
+    denominator = FRAME_DENOMINATOR * bpm
+    return (2 * tick * FRAME_NUMERATOR + denominator) // (2 * denominator)
+
+
 def compile_chart(chart):
     if not isinstance(chart, dict) or set(chart) - {"bpm", "events", "preroll"}:
         raise ValueError("chart must contain only bpm, events, and optional preroll")
@@ -41,8 +46,7 @@ def compile_chart(chart):
         if tick in ticks:
             raise ValueError(f"{name} duplicates arrival tick {tick}")
         ticks.add(tick)
-        denominator = FRAME_DENOMINATOR * bpm
-        target = (2 * tick * FRAME_NUMERATOR + denominator) // (2 * denominator)
+        target = tick_to_frame(tick, bpm)
         if target in targets:
             raise ValueError(f"{name} shares quantized arrival frame {target}")
         targets.add(target)

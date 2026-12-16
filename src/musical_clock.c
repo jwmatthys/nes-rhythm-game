@@ -14,16 +14,22 @@ unsigned char musical_conversion_status;
 static uint32_t phase;
 static uint32_t increment;
 static uint32_t origin;
+static uint32_t preroll_window_start;
+static uint32_t recent_limit;
+static uint32_t upcoming_limit;
 
 unsigned char __fastcall__ musical_clock_init(unsigned char bpm)
 {
     musical_bpm = bpm;
     origin = 0;
+    preroll_window_start = 0;
     if (bpm == 0) {
         musical_clock_reset();
         return 0;
     }
     increment = (uint32_t)bpm * FRAME_RATE_DENOMINATOR;
+    recent_limit = increment << 2;
+    upcoming_limit = QUARTER_FRAME_NUMERATOR - increment - increment - increment;
     musical_clock_reset();
     return 1;
 }
@@ -45,6 +51,7 @@ void musical_clock_reset(void)
 void __fastcall__ musical_clock_set_origin(uint32_t frame)
 {
     origin = frame;
+    preroll_window_start = frame > 3 ? frame - 3 : 0;
     musical_clock_reset();
 }
 
@@ -76,6 +83,44 @@ void musical_clock_advance(void)
         ++musical_beat;
         musical_beat_boundary = 1;
     }
+}
+
+static unsigned char rotation_near_frame_limit(void)
+{
+    uint32_t remaining = UINT32_MAX - musical_frame;
+    uint32_t distance = QUARTER_FRAME_NUMERATOR - phase;
+    unsigned char frames;
+
+    for (frames = 1; frames <= remaining; ++frames) {
+        if (distance <= increment) {
+            return 1;
+        }
+        distance -= increment;
+    }
+    return 0;
+}
+
+unsigned char musical_rotation_perfect(void)
+{
+    if (musical_clock_fault != 0) {
+        return 0;
+    }
+    if (musical_frame < preroll_window_start) {
+        return 0;
+    }
+    if (musical_frame < origin) {
+        return 1;
+    }
+    if (phase < recent_limit) {
+        return 1;
+    }
+    if (phase < upcoming_limit) {
+        return 0;
+    }
+    if (musical_frame <= UINT32_MAX - 3) {
+        return 1;
+    }
+    return rotation_near_frame_limit();
 }
 
 /* Binary multiply/divide avoids a 64-bit intermediate on cc65. */

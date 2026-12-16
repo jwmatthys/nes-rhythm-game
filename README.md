@@ -12,7 +12,9 @@ The [docs/](docs/) directory contains the
 [decision log](docs/DECISIONS.md), and
 [development guidelines](docs/DEVELOPMENT-GUIDELINES.md). The
 [musical timing architecture](docs/MUSICAL-TIMING-ARCHITECTURE.md) describes
-the implemented clock and event scheduler; audio remains proposed.
+the implemented clock, event scheduler and timing judgments. The
+[audio architecture](docs/AUDIO-ARCHITECTURE.md) describes the D1 Pulse 1
+player and proposed later work.
 
 ## Toolchain
 
@@ -106,22 +108,30 @@ npm run preview
 
 In VS Code, run **Simple Browser: Show** from the Command Palette and open
 `http://127.0.0.1:8000/`. Alternatively, open that address in a browser.
-Audio playback is currently disabled in the ROM, even if the preview's
-**Enable Audio** button activates Web Audio. The preview binds only to
-localhost; set `PORT` to use another port. Rebuild with `make` and reload the
-page after changes. Stop the preview with Ctrl+C.
+Click **Enable Audio**, then **Restart ROM** to hear the test melody from
+the beginning. After approximately 2.2 seconds of silent pre-roll it plays
+C4, E4, G4, repeated G4, a rest, and C5, then stops. Game over or a timing
+fault silences it early. The preview binds only to localhost; set `PORT` to
+use another port. Rebuild with `make` and reload the page after changes.
+Stop the preview with Ctrl+C.
+
+For independent verification, open `build/nes-rhythm-game.nes` in
+NEStopia/NEStopia UE in NTSC mode, enable its audio, and listen for the
+same melody, rest and ending while checking gameplay. NEStopia and actual
+speaker output have not yet been verified for this ROM.
 
 Use the **Left** and **Right** arrow keys to rotate the hull. Each new press
 rotates 45 degrees; holding a key does not repeat. Opposing directions cancel,
 and releasing one while still holding the other does not count as a new press.
 Press **X** (NES A) to intercept projectiles near the crosshair. Each new press
 intercepts all eligible projectiles; holding X does not repeat the attempt.
-Each shot costs 1 HP; a successful interception offsets that cost once,
-regardless of target count. There is no firing cooldown.
+Each shot costs 1 HP; an imperfect hit offsets the cost, while a perfect hit
+nets +5 HP. Accurate quarter-note rotations recover 1 HP. Interception
+defaults to Normal (±2 frames); there is no difficulty menu or firing cooldown.
 
 Run `npm test` for ROM layout, JSNES musical-clock, spacecraft, projectile
 collisions, health, interception, stars, game over, input, vblank, and
-muted-audio timing checks.
+audio event, sample and timing checks.
 JSNES is an additional development aid, not a substitute for testing on
 accurate emulators or original hardware.
 
@@ -184,10 +194,10 @@ game specification.
 ## Current implementation status
 
 The ROM displays a rotating spacecraft, health bar, and finite scheduled
-projectile sequence against a static star field, and retains the muted pulse-1
-audio test. Left and Right rotate, and A intercepts. A fixed-tempo musical clock
-drives spawning but not gameplay judgments; the ROM does not yet include
-rhythm evaluation, pause, menus, or a music engine. See the
+projectile sequence against a static star field, with a short Pulse 1 melody.
+Left and Right rotate, and A intercepts. A fixed-tempo musical clock drives
+spawning, timing judgments and the D1 music fixture; the ROM does not yet
+include pause, menus, multichannel music or a general music compiler. See the
 [implementation status](docs/IMPLEMENTATION-STATUS.md) for verification,
 provisional values, and known differences from the design, and the
 [architecture](docs/ARCHITECTURE.md) for rendering and hardware details.

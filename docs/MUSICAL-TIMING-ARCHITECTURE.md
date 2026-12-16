@@ -1,8 +1,7 @@
 # Musical timing architecture
 
-**Status: the Phase A clock and Phase B scheduler are implemented and
-verified in JSNES; original hardware remains unverified. Judgments and audio
-remain proposals.** Audio remains intentionally disabled. This document
+**Status: the clock, scheduler, Phase C judgments and D1 Pulse 1 playback
+are implemented and verified in JSNES; original hardware remains unverified.** This document
 also describes proposed mechanisms and provisional test values, not final gameplay rules.
 [DESIGN-DOCUMENT.md](DESIGN-DOCUMENT.md) remains authoritative for intended
 gameplay; [DECISIONS.md](DECISIONS.md) distinguishes proposed decisions.
@@ -14,11 +13,10 @@ frame-based movement, a shared musical reference, fixed tempo per song and
 at most one scheduled projectile arrival at each musical time. Every
 distinct rotation within the provisional ±3-frame quarter-note window earns
 1 HP, even repeatedly or without an approaching projectile. Every shot costs
-1 HP; a successful imperfect shot awards 1 HP and a future perfect shot
+1 HP; a successful imperfect shot awards 1 HP and a perfect shot
 awards 6 HP, once per shot regardless of target count. Perfect windows are
 inclusive: Easy ±3, Normal ±2 (default), Hard ±1 frames. Collisions cost
-5 HP; there is no shot cooldown. The early/late spatial limits and the
-interaction of future rewards and damage at health boundaries remain open.
+5 HP; there is no shot cooldown. The early/late spatial limits remain open.
 The existing six-unit spatial radius remains provisional.
 
 The current [main loop](../src/main.c) does the following:
@@ -29,17 +27,18 @@ The current [main loop](../src/main.c) does the following:
 2. Detect game over; decrement the laser counter. If alive, poll
    controller 1, derive new presses, and rotate before checking A.
 3. On each A press, intercept every eligible projectile using its
-   **pre-movement** position. A hit offsets the shot cost once.
-4. Move remaining projectiles, check outer and inner collisions, and apply
-   collision damage and any net shot loss. Queue graphics and collision flashes.
+   **   pre-movement** position. A hit offsets the shot cost once, or nets +5 HP
+   if any eligible projectile is perfect.
+4. Move remaining projectiles, check outer and inner collisions, and net
+   rotation, shot and collision changes before applying health once. Queue
+   graphics and collision flashes.
 5. If still alive, dispatch the projectile event due on the shared frame
    after movement. Queue health-bar changes.
-6. Advance the independent, muted APU test-note counter, including after
-   game over, and advance the musical clock after each active iteration.
-   Queued background writes and shadow OAM become visible later.
+6. Dispatch a due D1 audio event or silence on game over/fault, then advance
+   the musical clock after each active iteration. Queued background writes
+   and shadow OAM become visible later.
 
-The finite test chart uses the shared transport. Start is not polled and
-health recovery is not used in gameplay.
+The finite test chart uses the shared transport. Start is not polled.
 Relevant coverage is in [projectile tests](../tests/projectiles.test.mjs),
 [interception tests](../tests/interception.test.mjs),
 [collision tests](../tests/hull-collision.test.mjs),
@@ -52,7 +51,7 @@ Author a single song in **musical ticks**, with one fixed tempo and typed events
 An offline compiler converts the entire known song to absolute, quantized
 NTSC frame timestamps. At runtime a single 32-bit `song_frame` is the
 musical transport: all beat anchors, projectile spawns and target arrivals,
-input judgments, and future audio commands refer to this same frame index.
+input judgments, and D1 audio commands refer to this same frame index.
 The value advances once per active gameplay frame; it is not a wall clock or
 an additional independently running input/audio clock. Musical position is
 represented by the clock's quarter-beat counter and, eventually, compiled
@@ -140,7 +139,7 @@ the test chart places beat zero at gameplay frame 134. The first active
 iteration processes frame zero; after each active
 iteration the clock advances once, including a fatal iteration. Once game
 over is detected, later iterations do not advance it. The game loop uses the
-clock for spawning, but not input judgments, health or the muted test notes.
+clock for spawning, input judgments and D1 note events.
 
 Let `S = 655171 * BPM` and `D = 2362500000`. At reset the quarter-phase
 remainder is `floor((S - 1) / 2)`. Each frame adds `S`; crossing `D`
@@ -199,10 +198,11 @@ A real song adds its pre-roll `P` to all these examples.
 
 ## Event representation and iteration
 
-Use a single ordered source timeline with absolute tick timestamps, stable
-source IDs, type, and type-specific payload. The offline compiler reads the
-fixed tempo, projects every event from that timeline, and emits separate
-fixed-width ROM streams ordered by `(dispatch frame, ideal tick, stable ID)`.
+Use a single source timeline with absolute tick timestamps, stable source
+IDs, type, and type-specific payload. The offline compiler reads the fixed
+tempo, projects every event from that timeline, and emits separate
+fixed-width ROM streams. Projectile records use stable dispatch order;
+the D1 audio stream is ordered by frame and limited to one Pulse 1 event per frame.
 Do not encode all unrelated types in a maximum-sized union. Example wire
 records below are little-endian bytes, not C struct layout or pointer casts:
 
@@ -210,15 +210,18 @@ records below are little-endian bytes, not C struct layout or pointer casts:
 | --- | --- | ---: |
 | Projectile spawn | `u32 spawn_frame`, `u16 event_id`, `u32 target_frame`, `u8 direction_color_speed` | 11 |
 | Rotation anchor | `u32 frame`, `u16 anchor_id` | 6 |
-| Future audio command | `u32 frame`, `u8 opcode`, `u8 channel`, `u16 argument` | 8 |
+| D1 audio command | `u32 frame`, `u8 opcode_channel`, `u8 pitch`, `u8 instrument`, `u8 volume` | 8 |
 
 The packed projectile byte can hold direction (3 bits), color (1), and speed
-index (2); two bits remain reserved and must be validated. IDs are unique
-within their stream and assigned from the source timeline; 16-bit IDs and
-counts cap each stream at 65,535 records. The compiler rejects overflow,
-invalid values, unsupported simultaneous commands, out-of-range addresses,
-and songs that do not fit the linked NROM. Tempo is fixed for the entire song;
-no tempo-change stream is needed.
+index (2); two bits remain reserved and must be validated. Source IDs support
+diagnostics; the proposed audio wire record does not store them. The current
+projectile record has a 16-bit ID and count, limiting the stream to 65,535
+records. The compiler rejects overflow, invalid values and unsupported
+simultaneous events; the linker also rejects a song that does not fit NROM.
+The D1 fixed fixture has seven records and validates its count, ordering and
+payloads at runtime; a future audio compiler must enforce its own count,
+conflict and address limits. Tempo is fixed for the entire song; no
+tempo-change stream is needed.
 Optional tick/tempo metadata for diagnostics has a separate ROM cost.
 
 Absolute stamps make comparison, restart, and same-frame grouping simple.
@@ -227,9 +230,10 @@ seek, and overflow complexity; they are an optional measured optimization,
 not part of this initial format. Audio note-off is an explicit typed command;
 notes on different channels do not consume projectile fields. Beat anchors
 carry stable IDs even if distinct musical beats quantize to the same frame.
-The compiler rejects any same-channel same-frame audio conflict it cannot
-represent consistently; an engine-specific note-off/note-on ordering is
-required before playback is implemented.
+The D1 stream encodes consecutive notes as retriggers and rejects additional
+same-frame events. A future audio compiler should normalize representable
+same-frame note-off/note-on pairs to a retrigger. See
+[audio architecture](AUDIO-ARCHITECTURE.md).
 
 Each stream has a ROM pointer, record count/end, and optionally a cached next
 frame. No dynamic allocation, full-song RAM copy, or runtime event sort is
@@ -340,7 +344,8 @@ A check, and A checks pre-movement projectile state. A simultaneous valid
 direction edge and A edge share `F`; each action is evaluated separately.
 Every observed A press fires; no cooldown delays a later press.
 
-Proposed active-frame order, after the vblank work:
+Proposed active-frame order, after the vblank work (pause remains a
+separately unimplemented feature):
 
 ```
 F = song_frame
@@ -351,11 +356,12 @@ apply valid rotation edge; evaluate rotation judgment against F
 if A_edge:
     destroy spatially eligible admitted projectiles
     determine one shot award and net it against the 1 HP cost
-move remaining projectiles; resolve collisions and apply net shot loss
+move remaining projectiles; net rotation, shot and collision changes and apply once
+compose and queue hull, laser, crosshair and flash updates
 if alive: spawn all validated projectile events due at end of F
-dispatch future APU commands due at F if playback is eventually enabled
-queue graphics and health-bar changes
-finish sequence if appropriate; otherwise song_frame = F + 1
+queue health-bar changes
+dispatch the D1 APU command due at F, or mute on game over or fault
+song_frame = F + 1  # including this iteration if it became fatal
 ```
 
 In the current implementation input, movement, collision and hull/laser
@@ -366,8 +372,8 @@ Beat anchors due at F are available to same-frame input. Audio dispatch must
 be kept at a consistent point and must not delay the controller poll by an
 event-count-dependent amount. At a fatal collision, suppress later spawns
 and pending note-ons for that frame, release/mute audio as specified below,
-and freeze the transport. The exact numerical tolerance for input is not
-decided by this ordering. The physical poll and APU write occur at different
+and advance once at the end of the fatal iteration; later game-over
+iterations do not advance. The physical poll and APU write occur at different
 CPU cycles within F; this is frame-level synchronization, not zero-latency
 or subframe-perfect synchronization.
 
@@ -381,8 +387,16 @@ perfect window is inclusive `abs(F - anchor_frame) <= 3` frames. Other valid
 rotations earn no recovery. Every distinct rotation in the window earns
 1 HP, including repeated rotations near one beat and rotations with no
 approaching projectile; repeated rewards are provisional pending playtesting.
-Subdivisions do not independently reward rotations. Ties use the earlier
-ideal tick then ID. Judgment and rewards are not implemented yet.
+Subdivisions do not independently reward rotations. The rotation test uses
+the clock's existing exact phase. At or after the
+origin, with phase `R`, frame increment `S`, and quarter threshold `D`, a
+rotation is perfect when `R < 4*S` (the current or previous three frames
+include a boundary), or `R >= D - 3*S` (the next three frames include one).
+During pre-roll only the three frames preceding the origin qualify. Near
+`UINT32_MAX`, future boundaries beyond the representable frame range do not
+qualify. Thresholds are precomputed at initialization; there is no division
+or multiplication in the active frame loop. A clock fault disables timing
+rewards rather than judging against a frozen timestamp.
 
 ### Interception
 
@@ -400,31 +414,37 @@ given speed because the spatial window is narrower; expose that in tests and
 playtesting rather than bypassing spatial eligibility.
 
 Each successful shot earns one award, not one per projectile: 1 HP for an
-imperfect shot, or 6 HP for a future perfect shot. A single shot may have
-multiple targets with different target frames; how mixed judgments determine
-the shot award remains unresolved. Apply saturation at 100 via the health
-API, with arithmetic wide enough not to wrap before clamping. The prototype
-treats every hit as imperfect, nets its 1 HP award against the 1 HP shot cost,
-and applies net shot loss with collision damage.
+imperfect shot, or 6 HP if any intercepted target is perfect. Eight slot
+pointers reference the immutable ROM event records; slot reuse replaces the
+pointer. The validated internal setter accepts tolerances 1, 2 or 3 and
+leaves the previous value unchanged for invalid input. A bounded 6502
+comparison checks the unsigned 32-bit difference without wrapping at the
+transport endpoints. An absent event pointer or clock fault cannot produce
+a perfect award.
 
-The ordering of future rotation recovery, perfect-shot awards, and collision
-damage can affect whether a same-frame impact is fatal or how health
-clamping behaves. It requires explicit gameplay approval.
-Tests must cover simultaneous healing/damage and saturation. No action
-occurs after game over.
+The loop combines the rotation reward, net shot result and all collision
+damage into one signed transaction, then applies and clamps health once.
+Consequently, a reward can offset otherwise fatal same-frame damage, and a
+reward at 100 HP is not discarded before same-frame damage. No action occurs
+after game over.
 
-## Future APU synchronization
+## APU synchronization
 
-The same compiler and transport should dispatch future pulse 1/2, triangle,
-and noise note-on/off, instrument, and other supported commands at their
-quantized frames. The future engine may use its own per-channel envelope or
-effect state advanced **only** by this transport; it must not start a
-separate BPM clock. Each song's fixed tempo is projected before playback.
-APU timers and hardware envelopes
-run at hardware cycle rates between register writes; they are not magically
-phase-locked to visual scanlines, and writing late in a frame changes onset
-latency. Define channel ownership, simultaneous commands, release, and
-pause/resume behavior with the eventual engine; none is selected here.
+The [audio player](AUDIO-ARCHITECTURE.md) uses the same absolute tick-to-frame
+projection and pre-roll for D1 note-on/off and projectile arrival records.
+Pulse 1 is implemented; pulse 2, triangle and noise remain future work.
+The bounded main-loop dispatcher uses the
+current `musical_frame` after gameplay and the health-bar queue, before the
+clock advances. A tick-zero note and a tick-zero projectile arrival thus
+refer to the same beat-zero frame, even though polling, movement, APU writes
+and visible OAM transfers occur at different times.
+
+The engine must not start a separate BPM clock or audio playback timer.
+Its hardware waveform timers and APU frame sequencer continue at hardware
+rates between musical commands, and are not phase-locked to scanlines.
+The player has single register ownership and mutes on clock fault, scheduler
+fault or game over. Its fixed stream admits one event per frame.
+Pause/resume remains unresolved.
 
 DPCM/DMC use is optional and deferred. DMC DMA can steal CPU cycles and
 interfere with controller reads on NTSC NES, as well as affecting OAM/CPU
@@ -434,13 +454,13 @@ Schedule ordinary APU writes in a consistent main-loop phase outside the
 time-critical PPU queue/DMA work, not inside the NMI by default. Audio and
 visual output can differ by OAM/nametable buffering and emulator or display
 latency; measure on accurate emulators and hardware rather than claiming
-sample-accurate alignment. The current muted four-note test must not be
-mistaken for this engine and must not be enabled as part of this design.
+sample-accurate alignment. The independent muted test was removed.
 
 ## Pause, game over, and completion
 
-These are recommendations requiring later implementation and, where noted,
-gameplay approval:
+Pause and sequence presentation are recommendations requiring later
+implementation and, where noted, gameplay approval. D1 game-over audio
+shutdown is implemented:
 
 - **Normal/pre-roll:** advance the transport and process each frame once.
 - **Pause:** on a new Start edge, pause before processing F. Freeze musical
@@ -452,45 +472,38 @@ gameplay approval:
   hardware envelopes may require explicit restoration by the eventual engine.
 - **Resume:** after a fresh Start edge, resume on the next hardware frame
   using the same unprocessed F; do not catch up for elapsed paused frames.
-- **Game over:** suppress further gameplay and spawns, freeze transport,
-  and release/mute future audio. Existing visual cleanup may finish on
-  hardware frames without advancing musical time. The present code instead
-  continues its muted note-test counter.
-- **Sequence completion:** after the last authored event, continue the
-  transport through a compiler-validated tail that includes outstanding
-  projectile resolution and audio note-offs. Once the tail has ended and
-  no projectiles or sustained audio remain, the current implementation keeps
-  advancing the transport; no implicit retry, restart, loop, or new gameplay
-  state is invented. A future design
-  must decide the player-facing transition, looping, and any reward for
-  surviving a song. Invalid missing note-offs or insufficient tail are
-  compiler errors.
+- **Game over:** suppress further gameplay and spawns, mute D1
+  audio, and freeze transport after the fatal iteration's existing final
+  advance. Existing visual cleanup may finish on hardware frames without
+  advancing musical time.
+- **Sequence completion:** the current audio stream ends on its validated
+  final OFF; projectile resolution and the transport continue independently,
+  without an implicit retry, restart, loop, or new gameplay state. A future
+  shared compiler should validate the tail, including missing note-offs. A
+  future design must decide presentation, looping and any survival reward.
 
 Pause input ordering, audio restoration, and end-of-song presentation must
 be approved and verified when implemented; none changes the current ROM.
 
 ## Resource and hardware budget
 
-The current linker map reports 6,848 bytes of 32 KiB PRG ROM in use,
-1,632 bytes of 8 KiB CHR ROM, 124 bytes of static cartridge RAM, and
+The current linker map reports 8,101 bytes of 32 KiB PRG ROM in use,
+1,632 bytes of 8 KiB CHR ROM, 159 bytes of static cartridge RAM, and
 26 bytes of zero page; future builds must remeasure.
 The cc65 target declares 8 KiB battery-backed cartridge RAM, with C data/BSS
 and a 512-byte software stack there, plus NES internal zero page, hardware
 stack, `$0200` OAM shadow and `$0300` PPU buffer. Cartridge RAM is a physical
 board requirement, not a claim that the console has 8 KiB internal RAM.
 
-Illustrative additional persistent RAM, not measured cc65 output: 4 bytes for
-transport, approximately 12–24 for stream pointers/counts/cache, 12–20 for
-previous/next anchor and reward state, and 48 for eight `(u32 target_frame,
-u16 event_id)` slot extensions. Roughly **80–110 bytes** plus temporary
-storage and future audio-channel state is a planning estimate, not a link
-guarantee; measure compiler layout, stack high-water mark, and RAM use.
-An ID may be omitted only if no runtime behavior or diagnostics need it.
+The eight target references occupy 16 bytes of the measured static RAM.
+They refer to records in ROM, so no frame timestamps or IDs are copied into
+slot state. D1 audio state is included in the static RAM figure; stack
+high-water usage remains unmeasured.
 
 Illustrative ROM: 360 projectile spawns × 11 = 3,960 bytes; 360 beat anchors
 × 6 = 2,160; and 720 future audio commands × 8 = 5,760, for **11,880 bytes**
 before headers, code, instruments, music metadata, and alignment. The
-current map leaves about 25,920 PRG bytes; that is not a promise that a song
+current map leaves about 24,667 PRG bytes; that is not a promise that a song
 fits after a future engine is linked. NROM has no bank switching in this
 project. CHR ROM is unaffected by timing data.
 
@@ -499,9 +512,12 @@ lead, chart capacity, and APU pitch/instrument tables offline. Runtime work
 is a frame increment, bounded comparisons/stream iteration, input edges, and
 existing projectile updates; no runtime floating point, division, or
 per-frame multiplication is required by the scheduler. The measured
-worst sampled main-loop/NMI combination is 26,433 cycles of approximately
-29,780; worst sampled vblank work finishes with about 552 CPU cycles left.
-See [architecture](ARCHITECTURE.md) for the measurement scope. Stack high
+Phase C sampled main-loop/NMI combination was 26,948 cycles of approximately
+29,780. D1's ordinary heavy audio fixture combines to 25,941 cycles;
+a separate artificially large redraw fixture combines to 28,602, exceeding
+the provisional 28,000-cycle target. Its measured vblank update ends with
+about 552 CPU cycles left. See [audio architecture](AUDIO-ARCHITECTURE.md)
+for measurement scope. Stack high
 water and any future DMC steals remain unmeasured. Preserve the current NMI queued-PPU-versus-DMA workaround,
 post-NMI sprite-size write, palette cleanup, and vblank margins. Audio/event
 processing must not consume the PPU update budget.
@@ -545,9 +561,8 @@ behavior outside its scope; do not silently enable deferred features.
 | --- | --- | --- |
 | A | **Implemented:** add the transport and exact tick/frame conversions; keep the existing demo and muted audio unchanged. No rewards or music playback. | Compiled-ROM clock, rational-oracle, long-run and tempo tests; gameplay regressions. |
 | B | **Implemented:** replace the demo with validated, arrival-driven projectile scheduling. No judgments. | All directions/speeds, spawn frame, crossing, pre-roll, capacity, and sampled worst-case CPU/PPU budgets are tested in JSNES. |
-| C | Timestamp input and expose judgment results in an explicit test mode; preserve existing shot and collision behavior. | Difficulty-window boundaries, repeat, simultaneous input and multi-target tests; existing movement/collision regressions. |
-| D | Implement perfect-shot and rotation awards after resolving simultaneous health ordering. No audio engine. | Per-shot +6/+1, shot cost, rotation +1, multiple targets, saturation, and same-frame damage/game-over tests. |
-| E | After separate authorization, integrate an APU engine against the same transport; choose audio ownership and pause behavior without unrelated gameplay changes. | Register-level frame traces, tempo/pause synchronization, silence/enable behavior, worst-case CPU/PPU timing, and emulator/hardware listening tests. |
+| C | **Implemented:** timestamp input and apply rotation and per-shot rewards. No audio engine. | Difficulty-window boundaries, repeat, simultaneous input, mixed targets, saturation, same-frame damage and sampled CPU/PPU budgets. |
+| D | **D1 implemented:** single Pulse 1 fixture. The older Phase D reward proposal was superseded by Phase C. D2–D4 in the [audio roadmap](AUDIO-ARCHITECTURE.md) remain future work. | D1 register/sample, synchronization and sampled performance tests pass; manual listening, NEStopia and original hardware remain unverified. |
 
 Pause and sequence-end controls are not implicitly implemented by any phase;
 schedule them as separately scoped work once their gameplay behavior is
@@ -559,11 +574,9 @@ proposed contract without changing the existing game.
 1. Maximum early and late spatial windows and how they interact with
    the provisional spatial radius and every speed.
 2. Playtesting of provisional rotation tolerance and repeated rewards.
-3. Future perfect-shot and rotation rewards with same-frame damage, including
-   mixed-target judgment and game-over semantics.
-4. Pause/resume input ordering and audio restoration, and sequence-completion
+3. Pause/resume input ordering and audio restoration, and sequence-completion
    presentation or looping.
-5. Final song/event limits, acceptable pre-roll,
+4. Final song/event limits, acceptable pre-roll,
    event density, audio engine/channel ownership, and DPCM use.
-6. Whether physical input/display/audio latency calibration is needed and
+5. Whether physical input/display/audio latency calibration is needed and
    how it interacts with the common frame timestamp.

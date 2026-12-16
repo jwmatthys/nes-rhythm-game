@@ -6,6 +6,8 @@
 #define PROJECTILE_APPROACHING 1
 #define PROJECTILE_INSIDE 2
 #define PROJECTILE_OUTBOUND 3
+#define INTERCEPTION_HIT 1
+#define INTERCEPTION_PERFECT 2
 
 typedef struct {
     unsigned char state;
@@ -17,9 +19,11 @@ typedef struct {
 } Projectile;
 
 extern Projectile projectiles[PROJECTILE_LIMIT];
+extern const unsigned char* projectile_events[PROJECTILE_LIMIT];
 
 unsigned char projectile_spawn(unsigned char direction, unsigned char color,
-                               unsigned char speed);
+                               unsigned char speed, const unsigned char* event);
+unsigned char __fastcall__ interception_set_tolerance(unsigned char frames);
 unsigned char projectiles_intercept(void);
 unsigned char projectiles_step(unsigned char hull_orientation);
 

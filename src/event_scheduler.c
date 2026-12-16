@@ -40,7 +40,8 @@ void event_scheduler_step(void)
             return;
         }
         packed = next_event[10];
-        if (!projectile_spawn(packed & 7, (packed >> 3) & 1, ((packed >> 4) & 3) + 1)) {
+        if (!projectile_spawn(packed & 7, (packed >> 3) & 1, ((packed >> 4) & 3) + 1,
+                              next_event)) {
             event_scheduler_fault = EVENT_SCHEDULER_FULL;
             return;
         }

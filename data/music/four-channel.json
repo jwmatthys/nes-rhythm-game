@@ -1,0 +1,37 @@
+{
+  "bpm": 120,
+  "ticks_per_quarter": 96,
+  "instruments": [
+    {"channel": "pulse1", "duty": 2, "volume": 8},
+    {"channel": "pulse2", "duty": 1, "volume": 5},
+    {"channel": "triangle", "duty": 0, "volume": 0},
+    {"channel": "noise", "duty": 0, "volume": 4}
+  ],
+  "tracks": [
+    {"channel": "pulse1", "events": [
+      {"tick": 0, "duration": 96, "pitch": 60, "instrument": 0},
+      {"tick": 96, "duration": 96, "pitch": 64, "instrument": 0},
+      {"tick": 192, "duration": 96, "pitch": 67, "instrument": 0},
+      {"tick": 288, "duration": 96, "pitch": 67, "instrument": 0},
+      {"tick": 480, "duration": 96, "pitch": 72, "instrument": 0}
+    ]},
+    {"channel": "pulse2", "events": [
+      {"tick": 0, "duration": 192, "pitch": 55, "instrument": 1},
+      {"tick": 192, "duration": 144, "pitch": 59, "instrument": 1},
+      {"tick": 384, "duration": 192, "pitch": 60, "instrument": 1}
+    ]},
+    {"channel": "triangle", "events": [
+      {"tick": 0, "duration": 192, "pitch": 48, "instrument": 2},
+      {"tick": 192, "duration": 192, "pitch": 48, "instrument": 2},
+      {"tick": 384, "duration": 192, "pitch": 43, "instrument": 2}
+    ]},
+    {"channel": "noise", "events": [
+      {"tick": 0, "duration": 24, "pitch": 4, "instrument": 3},
+      {"tick": 96, "duration": 24, "pitch": 9, "instrument": 3},
+      {"tick": 192, "duration": 24, "pitch": 4, "instrument": 3},
+      {"tick": 288, "duration": 24, "pitch": 9, "instrument": 3},
+      {"tick": 384, "duration": 24, "pitch": 4, "instrument": 3},
+      {"tick": 480, "duration": 24, "pitch": 9, "instrument": 3}
+    ]}
+  ]
+}

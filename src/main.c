@@ -1,17 +1,11 @@
 #include <nes.h>
 #include <time.h>
+#include "audio_player.h"
 #include "event_scheduler.h"
 #include "health.h"
 #include "musical_clock.h"
 #include "projectiles.h"
 
-#define PULSE1_CONTROL (*(volatile unsigned char*)0x4000)
-#define PULSE1_SWEEP   (*(volatile unsigned char*)0x4001)
-#define PULSE1_TIMER   (*(volatile unsigned char*)0x4002)
-#define PULSE1_LENGTH  (*(volatile unsigned char*)0x4003)
-#define DMC_OUTPUT     (*(volatile unsigned char*)0x4011)
-#define APU_STATUS     (*(volatile unsigned char*)0x4015)
-#define APU_FRAME      (*(volatile unsigned char*)0x4017)
 #define CONTROLLER1    (*(volatile unsigned char*)0x4016)
 #define PPU_CONTROL    (*(volatile unsigned char*)0x2000)
 #define OAM_ADDRESS    (*(volatile unsigned char*)0x2003)
@@ -20,12 +14,10 @@
 #define PPU_ADDRESS    (*(volatile unsigned char*)0x2006)
 #define PPU_DATA       (*(volatile unsigned char*)0x2007)
 
-#define NOTE_FRAMES 18
-#define NOTE_COUNT 4
-#define PULSE_SILENT 0xb0
 #define FLASH_FRAMES 6
 #define LASER_FRAMES 3
 #define SHOT_COST 1
+#define PERFECT_SHOT_AWARD 6
 #define CROSSHAIR_TILE 50
 #define LASER_CORNER_TILE 70
 #define LASER_NEAR_TILE 86
@@ -53,9 +45,6 @@ static const unsigned int crosshair_addresses[4] = {
     0x21cf, 0x21d0, 0x21ef, 0x21f0
 };
 static const unsigned char corner_indices[4] = {0, 3, 8, 11};
-
-/* NTSC pulse timer periods for C4, E4, G4, and C5. */
-static const unsigned int note_periods[NOTE_COUNT] = {427, 338, 284, 213};
 
 static unsigned char read_controller(void)
 {
@@ -121,15 +110,6 @@ static void queue_crosshair(unsigned char tile)
     for (i = 0; i < 4; ++i) {
         ppu_queue(crosshair_addresses[i], tile + i);
     }
-}
-
-static void start_note(unsigned char note)
-{
-    unsigned int period = note_periods[note];
-
-    PULSE1_TIMER = (unsigned char)period;
-    PULSE1_LENGTH = 0x08 | (unsigned char)(period >> 8);
-    PULSE1_CONTROL = PULSE_SILENT | 3;
 }
 
 static void finish_palette_update(void)
@@ -237,15 +217,13 @@ int main(void)
     unsigned char directions;
     unsigned char pressed;
     unsigned char previous_buttons = 0;
-    unsigned char note = 0;
-    unsigned char note_frame = 0;
     unsigned char flash_frames = 0;
     unsigned char laser_frames = 0;
     unsigned char laser_stage = 0;
     unsigned char previous_laser_stage;
     unsigned char hull_changed;
     unsigned char intercepted;
-    unsigned char shot_damage;
+    signed char health_change;
     unsigned char palette_update = 0;
     unsigned char displayed_health = HEALTH_MAX;
     unsigned char damage;
@@ -256,12 +234,7 @@ int main(void)
     unsigned int current_vblank;
 
     health_init();
-    APU_STATUS = 0;
-    APU_FRAME = 0x40;
-    DMC_OUTPUT = 0;
-    PULSE1_CONTROL = PULSE_SILENT;
-    PULSE1_SWEEP = 0x08;
-    /* Keep pulse 1 disabled while preserving the frame-timed test sequence. */
+    audio_player_init();
 
     /* The runtime's initial clear requests OAM DMA on the next NMI. */
     waitvsync();
@@ -278,7 +251,6 @@ int main(void)
     queue_health_bar(0, HEALTH_MAX);
     waitvsync();
     initialize_stars();
-    start_note(note);
     musical_clock_init(event_song_bpm);
     musical_clock_set_origin(event_song_preroll);
     event_scheduler_init();
@@ -303,7 +275,7 @@ int main(void)
         }
         active_frame = !game_over;
         damage = 0;
-        shot_damage = 0;
+        health_change = 0;
         intercepted = 0;
         hull_changed = 0;
         previous_laser_stage = laser_stage;
@@ -323,19 +295,27 @@ int main(void)
                 ship_orientation = (ship_orientation + 1) & 7;
                 hull_changed = 1;
             }
+            if (hull_changed && musical_rotation_perfect()) {
+                ++health_change;
+            }
             if (pressed & JOY_BTN_A_MASK) {
                 intercepted = projectiles_intercept();
                 laser_frames = LASER_FRAMES;
-                if (intercepted == 0) {
-                    shot_damage = SHOT_COST;
+                if (intercepted & INTERCEPTION_PERFECT) {
+                    health_change += PERFECT_SHOT_AWARD - SHOT_COST;
+                } else if (!(intercepted & INTERCEPTION_HIT)) {
+                    health_change -= SHOT_COST;
                 }
             }
             damage = projectiles_step(ship_orientation);
-            if (damage != 0 || shot_damage != 0) {
-                health_damage(damage + shot_damage);
+            health_change -= damage;
+            if (health_change < 0) {
+                health_damage(-health_change);
                 if (health_get() == 0) {
                     game_over = 1;
                 }
+            } else if (health_change > 0) {
+                health_restore(health_change);
             }
         }
         laser_stage = laser_frames == LASER_FRAMES ? 1 : (laser_frames != 0 ? 2 : 0);
@@ -365,25 +345,7 @@ int main(void)
             displayed_health = current_health;
         }
 
-        ++note_frame;
-        if (note_frame == NOTE_FRAMES) {
-            note_frame = 0;
-            ++note;
-            if (note > NOTE_COUNT) {
-                note = 0;
-            }
-            if (note < NOTE_COUNT) {
-                start_note(note);
-            }
-        } else if (note < NOTE_COUNT) {
-            if (note_frame == 1) {
-                PULSE1_CONTROL = PULSE_SILENT | 6;
-            } else if (note_frame == NOTE_FRAMES - 2) {
-                PULSE1_CONTROL = PULSE_SILENT | 3;
-            } else if (note_frame == NOTE_FRAMES - 1) {
-                PULSE1_CONTROL = PULSE_SILENT;
-            }
-        }
+        audio_player_step(game_over);
         if (active_frame) {
             musical_clock_advance();
         }

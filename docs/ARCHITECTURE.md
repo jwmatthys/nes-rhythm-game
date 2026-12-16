@@ -11,7 +11,8 @@ verification and discrepancies.
 and ld65 using the installed cc65 NES runtime and linker configuration.
 [generate_spacecraft.py](../tools/generate_spacecraft.py) produces
 `build/spacecraft.s`; it is assembled with the C files and
-[ppu.s](../asm/ppu.s) and [projectile_sprite.s](../asm/projectile_sprite.s).
+[ppu.s](../asm/ppu.s), [projectile_sprite.s](../asm/projectile_sprite.s),
+[timing.s](../asm/timing.s), and [audio_player.s](../asm/audio_player.s).
 [compile_events.py](../tools/compile_events.py)
 compiles [the test sequence](../data/music/test-sequence.json) into
 `build/events.s`. The linker writes a ROM, map, and labels under
@@ -26,11 +27,13 @@ page and hardware stack are internal; `$0200` is the OAM shadow and `$0300`
 is the cc65 PPU update buffer. The linker map describes the actual build;
 do not assume that another cc65 version uses identical defaults.
 
-C owns game state, frame scheduling, collision, audio-register writes, and
+C owns game state, frame scheduling, collision, audio initialization, and
 most PPU orchestration. One assembly wrapper adapts the C calling convention
 to cc65's `ppubuf_put`; a measured hot path prepares projectile OAM using
 the same lookup tables and reflection rules as the original C. A compile-time
-layout check and exhaustive compiled-ROM tests guard its C interface.
+layout check and exhaustive compiled-ROM tests guard its C interface. A
+second measured assembly routine compares 32-bit target frames without wrap;
+the measured audio dispatcher also uses assembly.
 NROM CHR is ROM: all tile patterns are
 generated at build time, and runtime effects select nametable tiles rather
 than writing CHR. No CHR RAM or mapper bank switching is used.
@@ -84,7 +87,7 @@ The compiled ROM is stepped one 6502 instruction at a time in
 [frame-budget.test.mjs](../tests/frame-budget.test.mjs). JSNES advances three
 PPU dots per CPU cycle and models 262 lines of 341 dots, including the
 rendering-enabled odd-frame skip: about 29,780 CPU cycles per frame and
-2,273 in vblank. The table shows cycles from `waitvsync` return to the next
+2,273 in vblank. The following Phase B table shows cycles from `waitvsync` return to the next
 call, including the explicit OAM DMA. Before optimization an NMI interrupted
 the two overrun cases, so those numbers include that interrupt:
 
@@ -125,7 +128,7 @@ add nested functions twice.
 An idle NMI takes 98 cycles; the elapsed wait varies with remaining idle time
 and is not additional work to add to the frame budget.
 
-The largest sampled current-frame cost is 25,505 cycles from NMI entry to
+The largest sampled Phase B frame cost was 25,505 cycles from NMI entry to
 the next wait, with seven admitted outer crossings, a rejected last slot,
 rotation, firing and a spawn. Combining that frame with the largest sampled
 preceding NMI yields a conservative estimate of 26,433 cycles, approximately
@@ -135,6 +138,28 @@ cleanup finished by PPU dot 5,162 of the 6,820-dot vblank, leaving about
 552 CPU cycles. This is measured JSNES coverage and a conservative
 combination of sampled paths, not a proof of every possible frame or
 original-hardware behavior.
+
+After Phase C, the same original no-spawn/spawn fixtures measure 23,123 and
+25,589 main-loop cycles, increases of 352 and 497 cycles. Eight projectiles
+with rotation measure 16,963 versus 16,653 before Phase C. A new fixture with
+eight active projectiles, a perfect shot and rotation, an inner collision,
+spawn, health update and both effects measures 22,502 cycles. Seven eligible
+targets with the last one perfect, plus a collision and spawn, measure
+18,344; eight eligible targets with the last perfect and a spawn measure
+18,052. Their initial health bar is settled before measurement.
+
+The maximum Phase C sampled main loop was 25,908 cycles; combining its
+26,020-cycle NMI-entry-to-wait span with the largest separately sampled NMI
+gives 26,948 cycles, about 2,832 below 29,780. The largest sampled update
+finishes by dot 5,150 of the 6,820-dot vblank, about 556 CPU cycles
+remaining. An initial C target-comparison implementation missed a frame in
+the seven-target fixture; [timing.s](../asm/timing.s) was added only after
+that measurement. These are sampled JSNES results, not an exhaustive
+hardware bound. Phase D1's measured audio and additional stress cases are
+documented in [audio architecture](AUDIO-ARCHITECTURE.md): the ordinary
+eight-projectile audio/spawn/collision fixture has a 25,941-cycle conservative
+combination; an artificial large-redraw version combines to 28,602 cycles,
+above the provisional 28,000 target.
 
 ## Input, projectiles, and health
 
@@ -146,15 +171,21 @@ Each active gameplay frame applies rotation first, then checks a new
 A press against the pre-movement projectile state. The interception removes
 all admitted projectiles at distance 0 through 6 on either side of center;
 6 is provisional. The remaining projectiles advance and resolve collisions.
-The shot costs 1 HP and a hit offsets that cost once, regardless of target
-count. Net shot loss and collision damage are combined and applied once,
-then visual updates are queued, and any event due on the shared frame is
+Each valid rotation within three frames of a quarter beat earns 1 HP.
+The shot costs 1 HP; a hit offsets the cost, or nets +5 HP if any target
+is perfect. Rotation and shot results and collision damage are netted and
+clamped once, then visual updates are queued, and any event due on the shared frame is
 spawned after movement, provided the game is still alive. A newly spawned
 projectile first moves on the next frame.
 
 [projectiles.c](../src/projectiles.c) holds eight six-byte projectile
-records with inactive, approaching, inside, and outbound states. Two
-135-entry precomputed distance tables, reflections, and coordinate swaps
+records with inactive, approaching, inside, and outbound states. A parallel
+array stores one two-byte pointer per slot to that projectile's 11-byte ROM
+event; the scheduler replaces the pointer whenever the slot is reused.
+Input is compared against that record's absolute arrival frame, not
+position, with Normal ±2 frames by default. `interception_set_tolerance`
+accepts 1–3 frames and rejects other values without changing the setting.
+Two 135-entry precomputed distance tables, reflections, and coordinate swaps
 yield the eight 22.5-degree-offset paths. Speed advances one to four distance
 units per frame; table offsets are rounded from 473/512 and 196/512.
 Each projectile occupies one 8-by-8 OAM sprite; inactive
@@ -168,11 +199,11 @@ always damages the ship. Crossing checks account for movement steps that
 skip a boundary.
 
 [health.c](../src/health.c) clamps health to 0–100; restoration exists as an
-API but the net-zero hit needs no health update. Both collision types inflict
+API and the loop applies only the final net change. Both collision types inflict
 5-HP damage per projectile. The green background bar uses partial-width CHR
 tiles and changes symmetrically by two pixels per HP. At zero health,
 spawning, movement, rotation, and shooting stop; the final display remains
-and ongoing flash/laser and muted audio timing can finish or continue.
+ongoing flash/laser can finish, and music is silenced.
 
 ## Laser and collision feedback
 
@@ -188,13 +219,21 @@ and do not alter the star, health, or projectile palettes.
 
 ## Audio, preview, and tests
 
-The APU pulse-1 register test retains frame-based C4/E4/G4/C5 scheduling and
-a pause in [main.c](../src/main.c), but `$4015` leaves the channel disabled.
-There is no music engine or rhythmic judgment. The browser preview serves
-the ROM and pinned JSNES dependency from localhost using
-[preview-server.js](../tools/preview-server.js) and
-[preview.html](../tools/preview.html). Its Web Audio control does not enable
-the ROM's disabled pulse channel.
+[audio_player.c](../src/audio_player.c) owns Pulse 1 and APU initialization;
+its measured [assembly dispatcher](../asm/audio_player.s) reads a bounded
+ROM stream of eight-byte absolute-frame events after projectile scheduling
+and health updates, before `musical_frame` advances. The finite C4/E4/G4/G4,
+rest, C5 fixture begins at frame 134 and ends at 314. The old independent
+muted test is removed. An unexpected chart BPM/pre-roll, invalid or late
+event, game over, or clock/scheduler fault silences playback; only audio
+faults are recorded in `audio_player_fault`. Pulse 2, triangle, noise and
+DMC remain disabled. See [audio architecture](AUDIO-ARCHITECTURE.md) for
+register ownership, measurements, and future proposals.
+
+The browser preview serves the ROM and pinned JSNES dependency from localhost
+using [preview-server.js](../tools/preview-server.js) and
+[preview.html](../tools/preview.html). Enable Web Audio, then use
+**Restart ROM** to hear the fixture from its pre-roll.
 
 `npm test` builds and checks the ROM, then runs the Node tests in
 [tests/](../tests/). They exercise compiled code through JSNES, inspect

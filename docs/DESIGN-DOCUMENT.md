@@ -260,12 +260,14 @@ subsequent damage. Every shot costs 1 HP, whether it succeeds or misses, and
 there is no missed-shot cooldown. The laser effect appears on every shot.
 A missed shot therefore loses 1 HP; with one intercepted projectile, an
 imperfect hit awards 1 HP (net zero). One award applies per successful shot,
-regardless of how many projectiles it destroys. A future perfect hit will
-award 6 HP (net +5); musical judgments are not yet implemented.
+regardless of how many projectiles it destroys. A perfect hit awards 6 HP
+(net +5). If a shot intercepts targets with mixed timing, it is perfect
+when at least one intercepted projectile is within its perfect window.
 
 The shot's cost and award are netted before health is updated, so a
-successful shot at 1 HP does not cause a temporary game over. Current
-collision damage and any net shot loss are applied together after movement.
+successful shot at 1 HP does not cause a temporary game over. Rotation
+rewards, the net shot result, and collision damage are combined after
+movement before health is clamped once.
 
 ### 6.3 Timing accuracy
 
@@ -331,9 +333,8 @@ Three events cause damage:
 - Each laser shot.
 
 Each hull collision causes 5 HP of damage; each shot costs 1 HP. Health is
-clamped between 0 and 100. The shot cost and its award are netted before
-collision damage is applied. Ordering of future rotation and perfect-shot
-rewards with simultaneous damage remains to be resolved.
+clamped between 0 and 100. All same-frame rotation and shot rewards, shot
+cost, and collision damage are netted before applying and clamping health.
 
 ### 7.4 Game over
 
@@ -580,10 +581,6 @@ decisions are intentionally deferred.
 ### Gameplay
 
 - Whether rotation has any cooldown beyond requiring a new button press.
-- Ordering of future rotation and perfect-shot rewards with simultaneous
-  collision damage at health boundaries.
-- How a future multi-projectile shot is judged if its targets have different
-  musical timing.
 
 ### Timing
 

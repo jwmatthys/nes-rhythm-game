@@ -18,6 +18,8 @@ typedef char ProjectileSpriteLayoutCheck[
     PROJECTILE_OUTBOUND == 3 ? 1 : -1];
 
 Projectile projectiles[PROJECTILE_LIMIT];
+const unsigned char* projectile_events[PROJECTILE_LIMIT];
+unsigned char interception_tolerance = 2;
 extern const unsigned char hull_colors[32];
 
 /* Distance-indexed offsets, rounded from 473/512 and 196/512. */
@@ -82,7 +84,7 @@ static unsigned char advance_projectile(Projectile* projectile,
 }
 
 unsigned char projectile_spawn(unsigned char direction, unsigned char color,
-                               unsigned char speed)
+                               unsigned char speed, const unsigned char* event)
 {
     unsigned char i;
     Projectile* projectile;
@@ -96,6 +98,7 @@ unsigned char projectile_spawn(unsigned char direction, unsigned char color,
             projectile->speed = speed;
             projectile->position = ((direction + 1) & 2) ? 125 : 134;
             projectile->sprite = i;
+            projectile_events[i] = event;
             update_projectile_sprite(projectile);
             return 1;
         }
@@ -103,10 +106,21 @@ unsigned char projectile_spawn(unsigned char direction, unsigned char color,
     return 0;
 }
 
+unsigned char __fastcall__ interception_set_tolerance(unsigned char frames)
+{
+    if (frames < 1 || frames > 3) {
+        return 0;
+    }
+    interception_tolerance = frames;
+    return 1;
+}
+
+unsigned char __fastcall__ target_is_perfect(const unsigned char* event);
+
 unsigned char projectiles_intercept(void)
 {
     unsigned char i;
-    unsigned char count = 0;
+    unsigned char result = 0;
     Projectile* projectile;
 
     for (i = 0; i < PROJECTILE_LIMIT; ++i) {
@@ -114,11 +128,14 @@ unsigned char projectiles_intercept(void)
         if ((projectile->state == PROJECTILE_INSIDE ||
              projectile->state == PROJECTILE_OUTBOUND) &&
             projectile->position <= INTERCEPTION_RADIUS) {
+            if (target_is_perfect(projectile_events[i])) {
+                result |= INTERCEPTION_PERFECT;
+            }
             deactivate_projectile(projectile);
-            ++count;
+            result |= INTERCEPTION_HIT;
         }
     }
-    return count;
+    return result;
 }
 
 unsigned char projectiles_step(unsigned char hull_orientation)

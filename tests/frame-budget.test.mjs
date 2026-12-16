@@ -12,7 +12,8 @@ const address = name => {
 };
 const a = Object.fromEntries([
   "musical_frame", "musical_clock_fault", "event_song_count", "event_song_data",
-  "event_scheduler_fault", "projectiles", "health_points", "hull_colors", "waitvsync", "nmi",
+  "event_scheduler_fault", "projectiles", "projectile_events", "health_points",
+  "hull_colors", "waitvsync", "nmi", "audio_player_step", "audio_player_fault",
 ].map(name => [name, address(name)]));
 const read32 = (mem, addr) => (mem[addr] + mem[addr + 1] * 256 +
   mem[addr + 2] * 65536 + mem[addr + 3] * 16777216) >>> 0;
@@ -23,16 +24,21 @@ const vblank = ({ line, dot }) =>
   line >= 241 && line <= 260 && (line !== 241 || dot >= 1);
 
 function measure({ active = 0, collisions = 0, shoot = false, rotate = false,
-  spawn = false, initialHealth = 100, outerCrossings = false, collisionLast = false }) {
+  spawn = false, initialHealth = 100, outerCrossings = false, collisionLast = false,
+  frame = 50, perfectShot = false, targets = 1, settledHealth = false }) {
   const nes = new NES({ emulateSound: false, onFrame() {} });
   nes.loadROM(rom);
   const cpu = nes.cpu, ppu = nes.ppu, mem = cpu.mem;
   mem[a.event_song_count] = Number(spawn);
   mem[a.event_song_count + 1] = 0;
-  write32(mem, a.event_song_data, 50);
-  while (read32(mem, a.musical_frame) < 49) nes.frame();
-  const waits = [], nmis = [], writes = [], registers = [], dmas = [];
-  let pendingWait, pendingNmi;
+  write32(mem, a.event_song_data, frame);
+  if (perfectShot || settledHealth) {
+    while (read32(mem, a.musical_frame) < 30) nes.frame();
+    mem[a.health_points] = initialHealth;
+  }
+  while (read32(mem, a.musical_frame) < frame - 1) nes.frame();
+  const waits = [], nmis = [], writes = [], registers = [], dmas = [], audioCalls = [];
+  let pendingWait, pendingNmi, pendingAudio;
   const emulate = cpu.emulate.bind(cpu);
   const vramWrite = ppu.vramWrite.bind(ppu);
   ppu.vramWrite = value => {
@@ -55,6 +61,16 @@ function measure({ active = 0, collisions = 0, shoot = false, rotate = false,
   cpu.emulate = () => {
     while (!ppu.frameEnded) {
       const pc = cpu.REG_PC, sp = cpu.REG_SP;
+      if (pendingAudio && pc === pendingAudio.returnAddress && sp === pendingAudio.returnSp) {
+        audioCalls.push({ start: pendingAudio.start, end: cpu.cycles });
+        pendingAudio = undefined;
+      }
+      if (pc === a.audio_player_step) {
+        const lo = mem[0x100 | ((sp + 1) & 255)];
+        const hi = mem[0x100 | ((sp + 2) & 255)];
+        pendingAudio = { start: cpu.cycles, returnAddress: (((hi << 8) | lo) + 1) & 0xffff,
+          returnSp: (sp + 2) & 255 };
+      }
       if (pendingWait && pc === pendingWait.returnAddress && sp === pendingWait.returnSp) {
         waits.push({ start: pendingWait.start, end: cpu.cycles });
         pendingWait = undefined;
@@ -74,7 +90,7 @@ function measure({ active = 0, collisions = 0, shoot = false, rotate = false,
       }
     }
   };
-  while (read32(mem, a.musical_frame) < 50) nes.frame();
+  while (read32(mem, a.musical_frame) < frame) nes.frame();
   for (let slot = 0; slot < 8; slot++) {
     mem[a.projectiles + slot * 6] = 0;
     if (slot < active) {
@@ -84,14 +100,25 @@ function measure({ active = 0, collisions = 0, shoot = false, rotate = false,
         collides ? [3, 0, slot, 4, 12, slot] :
           [1, slot & 1, slot, 1, 90, slot], a.projectiles + slot * 6);
     }
+    if (perfectShot) {
+      for (let slot = 0; slot < targets; slot++) {
+        const record = a.event_song_data + (slot + 1) * 11;
+        write32(mem, record + 6, slot === targets - 1 ? frame : frame + 100);
+        mem[a.projectile_events + slot * 2] = record & 255;
+        mem[a.projectile_events + slot * 2 + 1] = record >> 8;
+        mem.set([2, 0, slot, 1, 1, slot], a.projectiles + slot * 6);
+      }
+    }
   }
   mem[a.health_points] = initialHealth;
   if (shoot) nes.buttonDown(1, Controller.BUTTON_A);
   if (rotate) nes.buttonDown(1, Controller.BUTTON_RIGHT);
-  for (let frame = 0; frame < 5; frame++) nes.frame();
+  for (let i = 0; i < 5; i++) nes.frame();
   assert.equal(mem[a.musical_clock_fault], 0);
   assert.equal(mem[a.event_scheduler_fault], 0);
-  assert.equal(read32(mem, a.musical_frame), 55);
+  assert.equal(mem[a.audio_player_fault], 0);
+  assert.equal(read32(mem, a.musical_frame), frame + 5);
+  if (perfectShot) assert.equal(mem[a.health_points], initialHealth + 6 - collisions * 5);
   assert.ok(waits.length >= 5);
   assert.ok(writes.every(vblank), "all PPU data writes occur in vblank");
   assert.ok(registers.every(vblank), "PPU address, scroll and control writes occur in vblank");
@@ -106,11 +133,13 @@ function measure({ active = 0, collisions = 0, shoot = false, rotate = false,
   assert.ok(firstNmi && nextNmi && nextDma);
   const finalRegisters = registers.filter(write =>
     write.cycle >= nextNmi.start && write.cycle < waits[2].start);
+  const audio = audioCalls.find(call => call.start >= waits[0].end && call.end <= waits[1].start);
+  assert.ok(audio, "audio dispatcher ran during the measured frame");
   const endDot = Math.max((nextDma.end.line - 241) * 341 + nextDma.end.dot,
     ...finalRegisters.map(write => (write.line - 241) * 341 + write.dot));
   return { main, busy: waits[1].start - firstNmi.start,
     firstNmi: firstNmi.end - firstNmi.start, nmi: nextNmi.end - nextNmi.start, writes: nextWrites.length,
-    dma: nextDma.end.cycle - nextDma.start.cycle, endDot };
+    dma: nextDma.end.cycle - nextDma.start.cycle, endDot, audio: audio.end - audio.start + 6 };
 }
 
 test("maximum combined gameplay retains CPU and vblank headroom", () => {
@@ -124,6 +153,13 @@ test("maximum combined gameplay retains CPU and vblank headroom", () => {
     { name: "rotation-laser", active: 0, shoot: true, rotate: true },
     { name: "original-no-spawn", active: 7, collisions: 1, collisionLast: true, shoot: true, rotate: true, initialHealth: 50 },
     { name: "original-spawn", active: 7, collisions: 1, collisionLast: true, shoot: true, rotate: true, spawn: true, initialHealth: 50 },
+    { name: "perfect-rewards-collision-spawn", active: 8, collisions: 1, collisionLast: true,
+      shoot: true, rotate: true, spawn: true, initialHealth: 50, frame: 164, perfectShot: true },
+    { name: "seven-targets-perfect-last", active: 8, collisions: 1, collisionLast: true,
+      shoot: true, rotate: true, spawn: true, initialHealth: 50, frame: 164, perfectShot: true,
+      targets: 7 },
+    { name: "eight-targets-perfect-last", active: 8, shoot: true, rotate: true, spawn: true,
+      initialHealth: 50, frame: 164, perfectShot: true, targets: 8 },
     ...Array.from({ length: 9 }, (_, collisions) => ({
       name: `eight-${collisions}-collisions`, active: 8, collisions,
       shoot: true, rotate: true, spawn: collisions > 0,
@@ -148,4 +184,39 @@ test("maximum combined gameplay retains CPU and vblank headroom", () => {
   const maxNmi = Math.max(...results.map(result => result.nmi));
   const combined = Math.max(...results.map(result => result.busy - result.firstNmi + maxNmi));
   assert.ok(combined < 27000, `combined measured main-loop and worst NMI cost: ${combined} cycles`);
+});
+
+test("note changes fit the audio and combined heavy-frame budgets", () => {
+  const scenarios = [
+    { name: "audio-idle", frame: 133 },
+    { name: "audio-on", frame: 134 },
+    { name: "audio-retrigger", frame: 164 },
+    { name: "audio-repeated-note", frame: 224 },
+    { name: "audio-off", frame: 254 },
+    { name: "audio-after-rest", frame: 284 },
+    { name: "audio-heavy-on-spawn", frame: 134, active: 8, collisions: 1,
+      collisionLast: true, shoot: true, rotate: true, spawn: true, initialHealth: 50, settledHealth: true },
+    { name: "audio-heavy-retrigger-spawn", frame: 164, active: 8, collisions: 1,
+      collisionLast: true, shoot: true, rotate: true, spawn: true, initialHealth: 50, settledHealth: true },
+    { name: "audio-heavy-off-spawn", frame: 254, active: 8, collisions: 1,
+      collisionLast: true, shoot: true, rotate: true, spawn: true, initialHealth: 50, settledHealth: true },
+  ];
+  for (const scenario of scenarios) {
+    const result = measure(scenario);
+    assert.ok(result.audio < 1000, `${scenario.name}: ${result.audio} audio cycles`);
+    const combined = result.busy - result.firstNmi + 1026;
+    if (process.env.FRAME_PROFILE) console.log(scenario.name, JSON.stringify({ ...result, combined }));
+    assert.ok(combined < 28000, `${scenario.name}: ${combined} combined cycles`);
+    assert.ok(result.endDot < 20 * 341, `${scenario.name}: vblank ends at dot ${result.endDot}`);
+  }
+});
+
+test("synthetic large health-bar redraw with eight projectiles and a note does not miss a frame", () => {
+  const result = measure({ frame: 134, active: 8, collisions: 1, collisionLast: true,
+    shoot: true, rotate: true, spawn: true, initialHealth: 50 });
+  assert.ok(result.audio < 1000, `${result.audio} audio cycles`);
+  assert.ok(result.busy < 28000, `${result.busy} measured NMI and main-loop cycles`);
+  if (process.env.FRAME_PROFILE) console.log("audio-synthetic-large-redraw", JSON.stringify({
+    ...result, conservativeCombined: result.busy - result.firstNmi + 1026,
+  }));
 });

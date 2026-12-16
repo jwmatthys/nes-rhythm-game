@@ -27,6 +27,7 @@ void musical_clock_reset(void);
 void __fastcall__ musical_clock_set_origin(uint32_t frame);
 void __fastcall__ musical_clock_observe(uint16_t elapsed_vblanks);
 void musical_clock_advance(void);
+unsigned char musical_rotation_perfect(void);
 /* On failure these return UINT32_MAX and set musical_conversion_status. */
 uint32_t __fastcall__ musical_ticks_to_frames(uint32_t ticks);
 uint32_t __fastcall__ musical_frames_to_ticks(uint32_t frames);

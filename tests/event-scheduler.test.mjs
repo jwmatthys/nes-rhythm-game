@@ -13,6 +13,7 @@ const address = name => {
 const a = Object.fromEntries([
   "musical_frame", "musical_beat", "musical_beat_boundary", "musical_clock_fault",
   "event_remaining", "event_scheduler_fault", "event_song_count", "event_song_data", "projectiles",
+  "projectile_events",
   "health_points", "hull_colors", "ship_orientation",
 ].map(name => [name, address(name)]));
 const read32 = (mem, addr) => (mem[addr] + mem[addr + 1] * 256 +
@@ -107,9 +108,13 @@ test("ROM records spawn on their shared-clock frames and the finite sequence doe
         const initial = (authored.direction + 1) & 2 ? 125 : 134;
         const matching = Array.from({ length: 8 }, (_, slot) =>
           [...mem.slice(a.projectiles + slot * 6, a.projectiles + slot * 6 + 6)])
-          .some(p => p[0] === 1 && p[1] === authored.color &&
+          .findIndex(p => p[0] === 1 && p[1] === authored.color &&
             p[2] === authored.direction && p[3] === authored.speed && p[4] === initial);
-        assert.ok(matching, `spawned event ${event.id}`);
+        assert.notEqual(matching, -1, `spawned event ${event.id}`);
+        const pointer = mem[a.projectile_events + matching * 2] +
+          256 * mem[a.projectile_events + matching * 2 + 1];
+        assert.equal(pointer, a.event_song_data + (cursor - 1) * 11);
+        assert.equal(read32(mem, pointer + 6), event.arrival);
         assert.equal(event.arrival - event.spawn, Math.ceil(initial / authored.speed));
       }
     }
@@ -121,6 +126,35 @@ test("ROM records spawn on their shared-clock frames and the finite sequence doe
   assert.equal(cursor, expected.length);
   assert.equal(mem[a.event_remaining], 0);
   assert.ok(read32(mem, a.musical_frame) > expected.at(-1).arrival);
+});
+
+test("spawned slots retain their own ROM arrival records across directions, speeds and reuse", () => {
+  for (let direction = 0; direction < 8; direction++) {
+    for (let speed = 1; speed <= 4; speed++) {
+      const nes = new NES({ emulateSound: false, onFrame() {} });
+      nes.loadROM(rom);
+      const mem = nes.cpu.mem, first = a.event_song_data, second = first + 11;
+      mem[a.event_song_count] = 2;
+      mem[a.event_song_count + 1] = 0;
+      write32(mem, first, 0);
+      write32(mem, first + 6, 0x12345678);
+      mem[first + 10] = direction | ((speed - 1) << 4);
+      write32(mem, second, 2);
+      write32(mem, second + 6, 0xfedcba98);
+      mem[second + 10] = direction | ((speed - 1) << 4);
+      while (read32(mem, a.musical_frame) < 1) nes.frame();
+      assert.equal(mem[a.projectiles + 2], direction);
+      assert.equal(mem[a.projectiles + 3], speed);
+      let pointer = mem[a.projectile_events] + 256 * mem[a.projectile_events + 1];
+      assert.equal(pointer, first);
+      assert.equal(read32(mem, pointer + 6), 0x12345678);
+      mem[a.projectiles] = 0;
+      while (read32(mem, a.musical_frame) < 3) nes.frame();
+      pointer = mem[a.projectile_events] + 256 * mem[a.projectile_events + 1];
+      assert.equal(pointer, second, `reused slot ${direction}/${speed}`);
+      assert.equal(read32(mem, pointer + 6), 0xfedcba98);
+    }
+  }
 });
 
 test("late events and clock faults stop dispatch without retry", () => {
