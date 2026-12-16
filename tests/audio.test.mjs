@@ -1,36 +1,46 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";
-import { NES } from "jsnes";
+import { Controller, NES } from "jsnes";
 
-test("pulse 1 plays a repeating frame-timed melody and a silent pause", () => {
+test("the frame-timed note sequence continues while audio output is disabled", () => {
   let frame = 0;
-  let previousSample = 0;
   const writes = [];
   const audio = [];
+  let hullUpdates = 0;
   const nes = new NES({
     sampleRate: 48000,
     onFrame: () => {},
     onAudioSample: (left, right) => {
       assert.ok(Number.isFinite(left) && Number.isFinite(right));
-      const stats = audio[frame] ??= { sum: 0, count: 0, risingEdges: 0 };
-      stats.sum += left * left;
+      const stats = audio[frame] ??= { peak: 0, count: 0 };
+      stats.peak = Math.max(stats.peak, Math.abs(left), Math.abs(right));
       stats.count++;
-      if (previousSample <= 0 && left > 0) stats.risingEdges++;
-      previousSample = left;
     },
   });
   nes.loadROM(fs.readFileSync("build/nes-rhythm-game.nes"));
+  const vramWrite = nes.ppu.vramWrite.bind(nes.ppu);
+  nes.ppu.vramWrite = value => {
+    if ((nes.ppu.vramAddress & 0x3fff) === 0x21ae) hullUpdates++;
+    vramWrite(value);
+  };
   const writeReg = nes.papu.writeReg.bind(nes.papu);
   nes.papu.writeReg = (address, value) => {
     writes.push({ frame, address, value });
     writeReg(address, value);
   };
 
-  for (frame = 0; frame < 210; frame++) nes.frame();
+  for (frame = 0; frame < 210; frame++) {
+    const active = frame % 2 === 0 ? Controller.BUTTON_RIGHT : Controller.BUTTON_LEFT;
+    const released = frame % 2 === 0 ? Controller.BUTTON_LEFT : Controller.BUTTON_RIGHT;
+    nes.buttonUp(1, released);
+    nes.buttonDown(1, active);
+    nes.frame();
+  }
 
+  assert.ok(hullUpdates >= 10, "audio is tested while the hull rotates");
   const writesTo = address => writes.filter(write => write.address === address);
-  assert.deepEqual(writesTo(0x4015).slice(0, 2).map(write => write.value), [0, 1]);
+  assert.deepEqual(writesTo(0x4015).map(write => write.value), [0]);
   assert.ok(writesTo(0x4017).some(write => write.value === 0x40));
   assert.ok(writesTo(0x4001).some(write => write.value === 0x08));
   assert.ok(writesTo(0x4011).some(write => write.value === 0));
@@ -42,19 +52,14 @@ test("pulse 1 plays a repeating frame-timed melody and a silent pause", () => {
   assert.deepEqual(timerLow.slice(1, 5).map((write, i) => write.frame - timerLow[i].frame), [18, 18, 18, 36]);
 
   const controls = writesTo(0x4000);
-  for (const [index, note] of timerLow.slice(0, 4).entries()) {
+  for (const note of timerLow.slice(0, 4)) {
     const noteControls = controls.filter(write => write.frame >= note.frame && write.frame < note.frame + 18);
     assert.deepEqual(noteControls.slice(-4).map(write => [write.frame - note.frame, write.value]), [
       [0, 0xb3], [1, 0xb6], [16, 0xb3], [17, 0xb0],
     ]);
-    const active = audio[note.frame + 5];
-    assert.ok(active.count > 0 && Math.sqrt(active.sum / active.count) > 0.005);
-    const steady = audio.slice(note.frame + 3, note.frame + 15);
-    const edges = steady.reduce((sum, stats) => sum + stats.risingEdges, 0);
-    const samples = steady.reduce((sum, stats) => sum + stats.count, 0);
-    const frequency = edges * 48000 / samples;
-    assert.ok(Math.abs(frequency - [261.6, 329.6, 392.0, 523.3][index]) < 6);
   }
-  const pause = audio[timerLow[3].frame + 22];
-  assert.ok(pause.count > 0 && Math.sqrt(pause.sum / pause.count) < 0.0001);
+  assert.ok(audio.length >= 200, "JSNES generated audio samples");
+  for (const stats of audio.slice(5)) {
+    assert.ok(stats.count > 0 && stats.peak < 0.0001, "both audio channels remain silent");
+  }
 });

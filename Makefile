@@ -3,7 +3,9 @@ PYTHON ?= python3
 EMULATOR ?= mesen
 BUILD_DIR ?= build
 ROM ?= $(BUILD_DIR)/nes-rhythm-game.nes
-SOURCES := src/main.c asm/boot-tiles.s
+SOURCES := src/main.c src/projectiles.c src/health.c asm/ppu.s $(BUILD_DIR)/spacecraft.s
+
+.DELETE_ON_ERROR:
 
 .PHONY: all clean run check-rom
 
@@ -12,12 +14,15 @@ all: $(ROM) check-rom
 $(BUILD_DIR):
 	mkdir -p "$@"
 
-$(ROM): $(SOURCES) Makefile | $(BUILD_DIR)
+$(BUILD_DIR)/spacecraft.s: tools/generate_spacecraft.py | $(BUILD_DIR)
+	$(PYTHON) "$<" > "$@"
+
+$(ROM): $(SOURCES) include/projectiles.h include/health.h Makefile | $(BUILD_DIR)
 	@if ! command -v "$(CL65)" >/dev/null 2>&1; then \
 		printf '%s\n' "error: cc65 (cl65) was not found; install cc65 and ensure cl65 is on PATH."; \
 		exit 127; \
 	fi
-	$(CL65) -t nes -O -o "$@" $(SOURCES)
+	$(CL65) -t nes -O -I include -m "$(BUILD_DIR)/nes.map" -Ln "$(BUILD_DIR)/nes.lbl" -o "$@" $(SOURCES)
 
 check-rom: $(ROM)
 	$(PYTHON) tools/check_rom.py "$(ROM)"

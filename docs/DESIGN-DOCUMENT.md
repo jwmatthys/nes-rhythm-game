@@ -241,9 +241,26 @@ It does not rotate with the hull.
 
 ### 6.2 Destruction
 
-Pressing A attempts to destroy a projectile within the core's interception window.
+Each distinct press of A fires a laser blast toward the central crosshair.
+Holding A does not repeat the shot. The blast consists of four thin,
+one-pixel-wide diagonal lines extending inward from near the hull. Its
+animation lasts exactly three NTSC frames.
 
-A successful interception removes the projectile immediately.
+A single press destroys every eligible projectile within the interception
+window. Projectiles are eligible only after successfully entering the outer
+hull; their colors and approach directions do not affect eligibility. The
+window includes positions both before and after the projectile crosses the
+center.
+
+Successfully intercepted projectiles disappear immediately and cannot cause
+subsequent damage. A successful shot has no cooldown. A shot that destroys no
+projectiles causes a one-second lockout but does not directly reduce health.
+The laser effect appears whether a shot succeeds or misses. During lockout,
+A presses have no effect and produce no blast; hull rotation and projectile
+movement continue normally.
+
+A perfectly timed interception will restore 5 HP per projectile; musical
+timing evaluation remains deferred.
 
 ### 6.3 Timing accuracy
 
@@ -396,7 +413,10 @@ The visual design should emphasize clarity and immediate recognition of incoming
 
 ### 10.2 Space background
 
-The background contains a static distribution of small stars.
+The black background contains a sparse, deterministic distribution of
+approximately 40 to 60 small, dim stars rendered using background tiles.
+Most stars occupy one pixel. The health bar and the spacecraft's immediate
+surroundings remain clear.
 
 Stars do not scroll or animate during ordinary gameplay.
 
@@ -412,21 +432,32 @@ The ship remains centered throughout gameplay.
 
 ### 10.4 Health display
 
-The visual representation of ship health remains undecided.
+The spacecraft's health is represented by a horizontal green bar centered at the top of the screen.
 
-Possibilities include:
+- Maximum health is 100 HP; maximum bar width is 200 pixels.
+- At full health, the bar extends from x=28 through x=227.
+- Each health point corresponds to two horizontal pixels. Losing one HP removes one pixel from each end; recovering one HP restores one pixel at each end.
+- The bar always contracts and expands symmetrically, and disappears completely at zero HP.
+- The bar remains green regardless of health. No numerical health indicator is displayed.
+- The bar is stationary and does not animate independently of health changes.
+- The bar occupies y=16 through y=19 and uses background tiles, not hardware sprites.
 
-- A conventional health bar.
-- A numerical health indicator.
-- Changes to the ship's color or brightness.
+For integer health between 0 and 100, its horizontal position is:
+
+```
+left = 128 - health
+right = 127 + health
+width = 2 * health
+```
 
 Visible structural degradation of the hull is not planned.
 
 ### 10.5 Collision feedback
 
-The game should provide visual feedback when projectiles collide with the hull or are destroyed.
-
-The precise effects remain undecided.
+The game provides visual feedback when projectiles collide with the hull.
+Each available A-button shot also produces a brief, bright laser blast:
+four one-pixel diagonal beams converge inward from near the hull toward the
+crosshair for three NTSC frames, whether or not a projectile is intercepted.
 
 Effects should avoid excessive sprite usage or expensive graphical updates.
 
@@ -522,13 +553,12 @@ The prototype does not require:
 
 ## 13\. Open Design Questions
 
-The following decisions are intentionally deferred.
+The missed-shot penalty is resolved in Section 6. The following decisions
+are intentionally deferred.
 
 ### Gameplay
 
 - Exact outer and inner hull collision damage.
-- Whether pressing A without a valid target has consequences.
-- How simultaneous projectile interceptions are handled.
 - Whether rotating on the beat can restore health when no projectile is approaching.
 - Whether rotation has any cooldown beyond requiring a new button press.
 
@@ -543,10 +573,8 @@ The following decisions are intentionally deferred.
 ### Graphics
 
 - Final hull artwork and dimensions.
-- Health display.
 - Collision animations.
 - Destruction effects.
-- Whether the crosshair briefly flashes following a successful interception.
 
 ### Music
 
@@ -606,7 +634,7 @@ These additions should preserve the simplicity of the core mechanics.
 
 ### Notes for the next revision
 
-I deliberately left the timing windows, collision damage, and health\-display design unresolved.
+I deliberately left the timing windows and collision damage unresolved.
 
 One technical issue also deserves attention before implementation: **the four\-color hull needs to rotate in 45\-degree steps while remaining a background graphic.** We should prototype the NES tile and palette arrangements early, particularly the speed of switching orientations.
 

@@ -1,8 +1,16 @@
 # NES Rhythm Game
 
 A C-first rhythm game for the original NTSC NES. The gameplay and hardware
-requirements are described in [DESIGN-DOCUMENT.md](DESIGN-DOCUMENT.md); this
+requirements are described in [DESIGN-DOCUMENT.md](docs/DESIGN-DOCUMENT.md); this
 README documents the development setup and current implementation status.
+
+## Documentation
+
+The [docs/](docs/) directory contains the
+[game design](docs/DESIGN-DOCUMENT.md), [implementation architecture](docs/ARCHITECTURE.md),
+[status and verification](docs/IMPLEMENTATION-STATUS.md),
+[decision log](docs/DECISIONS.md), and
+[development guidelines](docs/DEVELOPMENT-GUIDELINES.md).
 
 ## Toolchain
 
@@ -69,15 +77,21 @@ npm run preview
 ```
 
 In VS Code, run **Simple Browser: Show** from the Command Palette and open
-`http://127.0.0.1:8000/`. Alternatively, open that address in a browser. Click
-**Enable Audio** after the preview loads, and check browser and system volume.
-The preview uses JSNES's Web Audio output; a user gesture may be required by
-the browser's autoplay policy. It binds only to localhost; set `PORT` to use
-another port. Rebuild with `make` and reload the page after changes. Stop the
-preview with Ctrl+C.
+`http://127.0.0.1:8000/`. Alternatively, open that address in a browser.
+Audio playback is currently disabled in the ROM, even if the preview's
+**Enable Audio** button activates Web Audio. The preview binds only to
+localhost; set `PORT` to use another port. Rebuild with `make` and reload the
+page after changes. Stop the preview with Ctrl+C.
 
-Run `npm test` for ROM layout, JSNES framebuffer, CHR, and audio-generation
-checks. These do not verify that sound is audible through your speakers.
+Use the **Left** and **Right** arrow keys to rotate the hull. Each new press
+rotates 45 degrees; holding a key does not repeat. Opposing directions cancel,
+and releasing one while still holding the other does not count as a new press.
+Press **X** (NES A) to intercept projectiles near the crosshair. Each new press
+intercepts all eligible projectiles; holding X does not repeat the attempt.
+A missed shot locks firing for one second, but rotation still works.
+
+Run `npm test` for ROM layout, JSNES spacecraft, projectile collisions,
+health, interception, stars, game over, input, vblank, and muted-audio timing checks.
 JSNES is an additional development aid, not a substitute for testing on
 accurate emulators or original hardware.
 
@@ -98,13 +112,14 @@ custom startup or linker code to override cc65's standard target.
 ```text
 src/                  C source
 include/              Project headers
-asm/                  Optional 6502 assembly routines
-assets/graphics/      Graphics and CHR source assets
+asm/                  Small 6502 assembly routines
+assets/graphics/      Future graphics source assets
 assets/music/         Future music and sound assets
 data/trajectories/    Future projectile trajectory data
 config/               Future custom linker/tool configuration, if needed
+docs/                 Design, architecture, status, decisions, and guidelines
 tests/                Tests
-tools/                Development utilities, including ROM validation
+tools/                CHR generation and ROM validation utilities
 build/                Generated ROM and intermediate build files (ignored)
 ```
 
@@ -112,25 +127,12 @@ The standard cc65 linker configuration is used for now, so no project-specific
 linker configuration is needed. The design document remains the authoritative
 game specification.
 
-## Manual audio test
-
-The test plays C4, E4, G4, and C5 in ascending order, each for 18 NTSC frames
-(about 0.3 seconds), followed by an 18-frame pause, then repeats. Each note has
-a brief volume ramp to reduce clicks.
-
-- **JSNES:** Start the preview as above, click **Enable Audio**, and listen for
-  the repeating four-note sequence and pause. If silent, check the page's audio
-  status, browser permissions, and system volume.
-- **NEStopia:** Build with `make`, open `build/nes-rhythm-game.nes` using
-  NEStopia's Open command, enable sound, and select NTSC if needed. Listen for
-  the same repeating melody and pause while the graphics remain visible.
-
 ## Current implementation status
 
-The ROM is an initialization/toolchain check only. It displays a white
-rectangular border and cyan center on a dark blue background, using explicitly
-linked background tiles. It waits for the runtime's initial OAM DMA before
-queuing PPU updates, which the cc65 runtime applies during vblank. A minimal
-APU pulse-1 test sequence advances on the same frame signal; it is not a music
-engine. The ROM does not implement gameplay, controller input, menus, or game
-states.
+The ROM displays a rotating spacecraft, health bar, and repeating projectile
+demonstration against a static star field, and retains the muted pulse-1 audio
+test. Left and Right rotate, and A intercepts. The ROM does not yet include
+rhythm evaluation, pause, menus, or a music engine. See the
+[implementation status](docs/IMPLEMENTATION-STATUS.md) for verification,
+provisional values, and known differences from the design, and the
+[architecture](docs/ARCHITECTURE.md) for rendering and hardware details.
